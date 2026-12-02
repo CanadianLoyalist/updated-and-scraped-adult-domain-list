@@ -1,0 +1,14 @@
+# Ignore everything by default except explicitly whitelisted public repo files
+*
+
+# Allow public Exele repository files
+!.gitignore
+!LICENSE
+!README.md
+!exele_client.py
+!exele.ps1
+!raw_domains.txt
+!cleaned_domains.txt
+!host_names.txt
+!social_media_domains.txt
+!social_host_names.txt
