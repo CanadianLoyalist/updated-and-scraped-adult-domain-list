@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Exele Standalone Windows Client (v9.2 - Self-Healing Hosts Watcher, Entropy Seal & 1-18 Social Locker)
+    Exele Standalone Windows Client (v9.3 - Persistent Menu Loop, Self-Healing Hosts Watcher, Entropy Seal & 1-18 Social Locker)
     Repository: https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list
 #>
 param(
@@ -45,6 +45,7 @@ if (-not $isAdmin) {
         $escapedPath = $PSCommandPath.Replace("'", "''")
         $bootstrap = @"
 `$env:EXELE_ELEVATED_WRAPPER = '1'
+`$global:ExeleCleanInteractiveExit = `$false
 try {
     Unblock-File -LiteralPath '$escapedPath' -ErrorAction SilentlyContinue
     & '$escapedPath'$argStr
@@ -54,13 +55,16 @@ try {
         Write-Host `$_.InvocationInfo.PositionMessage -ForegroundColor Yellow
     }
 }
-Write-Host ''
-[void](Read-Host 'Press Enter to close this window')
+if (-not `$global:ExeleCleanInteractiveExit) {
+    Write-Host ''
+    [void](Read-Host 'Press Enter to close this window')
+}
 "@
     } else {
         $scriptUrl = "https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1"
         $bootstrap = @"
 `$env:EXELE_ELEVATED_WRAPPER = '1'
+`$global:ExeleCleanInteractiveExit = `$false
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     `$tmpScript = Join-Path `$env:TEMP 'exele_run.ps1'
@@ -68,7 +72,7 @@ try {
     `$wc.Encoding = [System.Text.Encoding]::UTF8
     `$wc.Headers.Add('Cache-Control', 'no-cache')
     `$code = `$wc.DownloadString('$scriptUrl?t=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
-    [System.IO.File]::WriteAllText(`$tmpScript, `$code, (New-Object System.Text.UTF8Encoding(`$false)))
+    [System.IO.File]::WriteAllText(`$tmpScript, `$code, (New-Object System.Text.UTF8Encoding(`$true)))
     & `$tmpScript$argStr
 } catch {
     Write-Host "`n[-] Exele encountered an error: `$_" -ForegroundColor Red
@@ -76,8 +80,10 @@ try {
         Write-Host `$_.InvocationInfo.PositionMessage -ForegroundColor Yellow
     }
 }
-Write-Host ''
-[void](Read-Host 'Press Enter to close this window')
+if (-not `$global:ExeleCleanInteractiveExit) {
+    Write-Host ''
+    [void](Read-Host 'Press Enter to close this window')
+}
 "@
     }
 
@@ -120,6 +126,7 @@ $SocialStartMarker = "# >>> SOCIAL MEDIA BLOCKLIST START >>>"
 $SocialEndMarker   = "# <<< SOCIAL MEDIA BLOCKLIST END <<<"
 
 $Utf8NoBom         = New-Object System.Text.UTF8Encoding($false)
+$Utf8WithBom       = New-Object System.Text.UTF8Encoding($true)
 $DomainRegex       = [regex]::new('^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$', [System.Text.RegularExpressions.RegexOptions]::Compiled)
 
 $SafeWhitelist = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
@@ -160,54 +167,135 @@ $SafeWhitelist = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
 
 # 18 Atomic Social Media & Video Categories (1-to-1 parity with Exele APK & Linux)
 $SocialPlatforms = @(
-    @{ Num = 1;  Id = "youtube";             Title = "YouTube (YT, YT Music, YT Kids, Invidious & Piped)";
-       Seeds = @("youtube.com","youtu.be","yt.be","ytimg.com","googlevideo.com","youtube-nocookie.com","youtubekids.com","youtubeeducation.com","withyoutube.com","youtubei.googleapis.com","invidious.io","yewtu.be","inv.nadeko.net","invidious.nerdvpn.de","invidious.flokinet.to","invidious.privacyredirect.com","piped.video","pipedapi.kavin.rocks","piped.kavin.rocks") },
-    @{ Num = 2;  Id = "instagram";           Title = "Instagram (instagram.com, cdninstagram.com & ig.me)";
-       Seeds = @("instagram.com","cdninstagram.com","ig.me","instagr.am","igsonar.com") },
-    @{ Num = 3;  Id = "facebook";            Title = "Facebook (facebook.com, fb.watch, fbcdn.net & Meta)";
-       Seeds = @("facebook.com","fb.com","fb.me","fb.gg","fb.watch","fbcdn.net","fbsbx.com","fbinfra.net","fbpigeon.com","facebook-hardware.com","connect.facebook.net","meta.com","oculus.com","workplace.com") },
-    @{ Num = 4;  Id = "threads";             Title = "Threads (threads.net & threads.com)";
-       Seeds = @("threads.net","threads.com") },
-    @{ Num = 5;  Id = "whatsapp_messenger";  Title = "WhatsApp & Messenger (whatsapp.com, messenger.com, wa.me & m.me)";
-       Seeds = @("whatsapp.com","whatsapp.net","wa.me","messenger.com","m.me","nbabot.net") },
-    @{ Num = 6;  Id = "tiktok";              Title = "TikTok, Lemon8 & CapCut (tiktok.com, Douyin, Lemon8 & CapCut)";
-       Seeds = @("tiktok.com","tiktokv.com","tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","tiktokw.us","ttwstatic.com","musical.ly","muscdn.com","musemuse.cn","byteoversea.com","ibytedtos.com","ibyteimg.com","ipstatp.com","sgsnssdk.com","snssdk.com","amemv.com","toutiao.com","douyin.com","iesdouyin.com","lemon8-app.com","capcut.com") },
-    @{ Num = 7;  Id = "twitter_x";           Title = "X / Twitter (x.com, twitter.com, t.co & Nitter mirrors)";
-       Seeds = @("x.com","twitter.com","t.co","x.co","twimg.com","twttr.com","twttr.net","tweetdeck.com","periscope.tv","pscp.tv","vine.co","nitter.net","nitter.poast.org","nitter.privacydev.net","nitter.cz","nitter.unixfox.eu","nitter.1d4.us","nitter.kavin.rocks","xcancel.com") },
-    @{ Num = 8;  Id = "reddit";              Title = "Reddit (reddit.com, redd.it, Redlib & Teddit)";
-       Seeds = @("reddit.com","redd.it","redditmedia.com","redditstatic.com","redditinc.com","redditblog.com","teddit.net","libreddit.it","redlib.catsarch.com","redlib.perennialte.ch") },
-    @{ Num = 9;  Id = "snapchat";            Title = "Snapchat (snapchat.com, sc-cdn.net & Bitmoji)";
-       Seeds = @("snapchat.com","snap.com","sc-cdn.net","sc-gw.com","sc-jpl.com","sc-prod.net","sc-static.net","snap-dev.net","snapkit.com","bitmoji.com","addlive.io") },
-    @{ Num = 10; Id = "discord";             Title = "Discord (discord.com, discordapp.com & discord.gg)";
-       Seeds = @("discord.com","discordapp.com","discordapp.net","discord.gg","discord.new","discord.gift","discord.gifts","discord.media","discord.co","discordcdn.com","discordstatus.com") },
-    @{ Num = 11; Id = "twitch_kick";         Title = "Twitch, Kick & Live Streams (Twitch, Kick, Bigo, Trovo & DLive)";
-       Seeds = @("twitch.tv","ttvnw.net","jtvnw.net","twitchcdn.net","twitchsvc.net","justin.tv","ext-twitch.tv","kick.com","streamlabs.com","streamelements.com","trovo.live","dlive.tv","bigo.tv","bigolive.tv","likee.video","younow.com","afreecatv.com","sooplive.co.kr","chzzk.naver.com","nimo.tv","huya.com","douyu.com","twitcasting.tv","picarto.tv") },
-    @{ Num = 12; Id = "video_platforms";     Title = "Other Video Sites (Rumble, Vimeo, Dailymotion, Odysee & Bitchute)";
-       Seeds = @("vimeo.com","vimeocdn.com","dailymotion.com","dai.ly","dmcdn.net","dmxleo.com","rumble.com","rmbl.ws","1a-1791.com","bitchute.com","odysee.com","lbry.tv","peertube.tv","joinpeertube.org","metacafe.com","veoh.com","brighteon.com","banned.video","rokfin.com","nebula.tv","curiositystream.com","floatplane.com","bilibili.com","bilibili.tv","b23.tv","hdslb.com","nicovideo.jp","nico.ms","nimg.jp","iqiyi.com","iq.com","youku.com","tudou.com","wetv.vip","rutube.ru","coub.com","streamable.com") },
-    @{ Num = 13; Id = "pinterest";           Title = "Pinterest (pinterest.com, pinterest.ca & pin.it)";
-       Seeds = @("pinterest.com","pin.it","pinimg.com","pinterest.ca","pinterest.co.uk","pinterest.de","pinterest.fr","pinterest.es","pinterest.it","pinterest.jp","pinterest.com.au","pinterest.com.mx","pinterest.br","pinterest.ru") },
-    @{ Num = 14; Id = "tumblr_imgur";        Title = "Tumblr, Imgur, 9GAG & Image Boards (DeviantArt, VSCO, Pixiv & 4chan)";
-       Seeds = @("tumblr.com","tmblr.co","tumblr.co","imgur.com","imgurinc.com","giphy.com","gph.is","tenor.com","9gag.com","9cache.com","ifunny.co","imgflip.com","flickr.com","flic.kr","staticflickr.com","500px.com","deviantart.com","wixmp.com","sta.sh","artstation.com","weheartit.com","vsco.co","pixiv.net","pximg.net","booth.pm","fanbox.cc","skeb.jp","4chan.org","4channel.org","4cdn.org","8kun.top") },
-    @{ Num = 15; Id = "decentralized";       Title = "Bluesky, Mastodon & Fediverse (Lemmy, Truth Social, Gab & Parler)";
-       Seeds = @("bsky.app","bsky.social","bsky.network","plc.directory","mastodon.social","mastodon.online","mastodon.world","mstdn.social","mstdn.jp","fosstodon.org","infosec.exchange","hachyderm.io","joinmastodon.org","pawoo.net","baraag.net","misskey.io","lemmy.world","lemmy.ml","beehaw.org","kbin.social","pixelfed.social","truthsocial.com","truthsocial.tv","tmtgcorp.com","gab.com","gab.ai","dissenter.com","gettr.com","parler.com","minds.com","mewe.com","clouthub.com","poast.org","nostr.com","primal.net","damus.io","snort.social","iris.to","farcaster.xyz","warpcast.com") },
-    @{ Num = 16; Id = "telegram_messengers"; Title = "Telegram, Signal & Chat Apps (Telegram, Signal, Kik, Viber & WeChat)";
-       Seeds = @("telegram.org","t.me","telegram.me","telegram.dog","telegra.ph","telesco.pe","cdn-telegram.org","signal.org","signal.art","signal.group","signal.link","signal.me","wechat.com","line.me","line-apps.com","line-scdn.net","kakaocorp.com","kakao.com","daum.net","viber.com","kik.com","skype.com","guilded.gg","matrix.org","element.io","revolt.chat","zulip.com","groupme.com","band.us","zalo.me") },
-    @{ Num = 17; Id = "blogs_forums";        Title = "LinkedIn, Quora, Medium & Fanfic (Substack, Patreon, Wattpad & AO3)";
-       Seeds = @("linkedin.com","lnkd.in","licdn.com","slideshare.net","quora.com","quoracdn.net","qr.ae","medium.com","substack.com","substackcdn.com","patreon.com","patreonusercontent.com","livejournal.com","wattpad.com","wattpad.co","archiveofourown.org","ao3.org","fanfiction.net") },
-    @{ Num = 18; Id = "dating_regional";     Title = "Dating & Regional Social Apps (Tinder, Bumble, Hinge, VK & Nextdoor)";
-       Seeds = @("tinder.com","gotinder.com","tindersparks.com","bumble.com","badoo.com","hinge.co","match.com","okcupid.com","pof.com","eharmony.com","zoosk.com","coffee-meets-bagel.com","grindr.com","her.app","feeld.co","raya.app","tantanapp.com","vk.com","vk.ru","vkontakte.ru","userapi.com","ok.ru","odnoklassniki.ru","weibo.com","weibo.cn","xiaohongshu.com","xhscdn.com","xhslink.com","kuaishou.com","kwai.com","zhihu.com","douban.com","bereal.com","bere.al","clubhouse.com","joinclubhouse.com","nextdoor.com","nextdoor.ca","nextdoor.co.uk","meetup.com","yikyak.com","whisper.sh","ask.fm","aminoapps.com","tagged.com","myspace.com") }
+    @{
+        Num   = 1
+        Id    = "youtube"
+        Title = "YouTube (YT, YT Music, YT Kids, Invidious & Piped)"
+        Seeds = @("youtube.com","youtu.be","ytimg.com","googlevideo.com","youtube-nocookie.com","youtubekids.com","youtubei.googleapis.com","yt3.ggpht.com","invidious.io","yewtu.be","piped.video","piped.kavin.rocks")
+    },
+    @{
+        Num   = 2
+        Id    = "instagram"
+        Title = "Instagram (instagram.com, cdninstagram.com & ig.me)"
+        Seeds = @("instagram.com","cdninstagram.com","ig.me","igsonar.com")
+    },
+    @{
+        Num   = 3
+        Id    = "facebook"
+        Title = "Facebook (facebook.com, fb.watch, fbcdn.net & Meta)"
+        Seeds = @("facebook.com","fb.com","fb.watch","fbcdn.net","fbsbx.com","facebook.net","meta.com")
+    },
+    @{
+        Num   = 4
+        Id    = "threads"
+        Title = "Threads (threads.net & threads.com)"
+        Seeds = @("threads.net","threads.com")
+    },
+    @{
+        Num   = 5
+        Id    = "whatsapp_messenger"
+        Title = "WhatsApp & Messenger (whatsapp.com, messenger.com, wa.me & m.me)"
+        Seeds = @("whatsapp.com","whatsapp.net","wa.me","messenger.com","m.me")
+    },
+    @{
+        Num   = 6
+        Id    = "tiktok"
+        Title = "TikTok, Lemon8 & CapCut (tiktok.com, Douyin, Lemon8 & CapCut)"
+        Seeds = @("tiktok.com","tiktokv.com","tiktokcdn.com","tiktokcdn-us.com","musical.ly","byteoversea.com","ibytedtos.com","ibyteimg.com","douyin.com","lemon8-app.com","capcut.com")
+    },
+    @{
+        Num   = 7
+        Id    = "twitter_x"
+        Title = "X / Twitter (x.com, twitter.com, t.co & Nitter mirrors)"
+        Seeds = @("x.com","twitter.com","t.co","twimg.com","twitpic.com","periscope.tv","pscp.tv","fxtwitter.com","vxtwitter.com","fixupx.com","nitter.net","nitter.poast.org","nitter.privacydev.net","xcancel.com")
+    },
+    @{
+        Num   = 8
+        Id    = "reddit"
+        Title = "Reddit (reddit.com, redd.it, Redlib & Teddit)"
+        Seeds = @("reddit.com","redd.it","redditmedia.com","redditstatic.com","redlib.catsarch.com","teddit.net")
+    },
+    @{
+        Num   = 9
+        Id    = "snapchat"
+        Title = "Snapchat (snapchat.com, sc-cdn.net & Bitmoji)"
+        Seeds = @("snapchat.com","sc-cdn.net","snapkit.com","snap.com","bitmoji.com")
+    },
+    @{
+        Num   = 10
+        Id    = "discord"
+        Title = "Discord (discord.com, discordapp.com & discord.gg)"
+        Seeds = @("discord.com","discordapp.com","discordapp.net","discord.gg","discord.media","discordcdn.com","discordstatus.com")
+    },
+    @{
+        Num   = 11
+        Id    = "twitch_kick"
+        Title = "Twitch, Kick & Live Streams (Twitch, Kick, Bigo, Trovo & DLive)"
+        Seeds = @("twitch.tv","ttvnw.net","jtvnw.net","twitchcdn.net","kick.com","bigo.tv","likee.video","trovo.live","dlive.tv","younow.com","afreecatv.com","sooplive.co.kr")
+    },
+    @{
+        Num   = 12
+        Id    = "video_platforms"
+        Title = "Other Video Sites (Rumble, Vimeo, Dailymotion, Odysee & Bitchute)"
+        Seeds = @("rumble.com","vimeo.com","vimeocdn.com","dailymotion.com","dmcdn.net","odysee.com","lbry.tv","bitchute.com","bilibili.com","bilibili.tv","hdslb.com","nicovideo.jp","rutube.ru","peertube.tv","nebula.tv","streamable.com","coub.com","veoh.com","metacafe.com")
+    },
+    @{
+        Num   = 13
+        Id    = "pinterest"
+        Title = "Pinterest (pinterest.com, pinterest.ca & pin.it)"
+        Seeds = @("pinterest.com","pinterest.ca","pinterest.co.uk","pinterest.de","pinterest.fr","pinterest.es","pinterest.it","pinterest.jp","pinterest.com.au","pinterest.com.mx","pinimg.com","pin.it")
+    },
+    @{
+        Num   = 14
+        Id    = "tumblr_imgur"
+        Title = "Tumblr, Imgur, 9GAG & Image Boards (DeviantArt, VSCO, Pixiv & 4chan)"
+        Seeds = @("tumblr.com","imgur.com","9gag.com","deviantart.com","sta.sh","wixmp.com","vsco.co","flickr.com","staticflickr.com","500px.com","weheartit.com","giphy.com","tenor.com","knowyourmeme.com","ifunny.co","memedroid.com","imgflip.com","pixiv.net","pximg.net","artstation.com","newgrounds.com","4chan.org","4cdn.org","4channel.org","8kun.top")
+    },
+    @{
+        Num   = 15
+        Id    = "decentralized"
+        Title = "Bluesky, Mastodon & Fediverse (Lemmy, Truth Social, Gab & Parler)"
+        Seeds = @("bsky.app","bsky.social","blueskyweb.xyz","mastodon.social","mastodon.online","mstdn.social","fosstodon.org","hachyderm.io","infosec.exchange","joinmastodon.org","pixelfed.social","lemmy.world","lemmy.ml","sh.itjust.works","kbin.social","nostr.com","primal.net","damus.io","snort.social","minds.com","gab.com","truthsocial.com","gettr.com","parler.com","mewe.com","wt.social","spoutible.com","post.news","cohost.org","hive.blog","steemit.com")
+    },
+    @{
+        Num   = 16
+        Id    = "telegram_messengers"
+        Title = "Telegram, Signal & Chat Apps (Telegram, Signal, Kik, Viber & WeChat)"
+        Seeds = @("telegram.org","t.me","telegram.me","tdesktop.com","telesco.pe","signal.org","signal.art","kik.com","viber.com","line.me","wechat.com","weixin.qq.com","qq.com","kakaocorp.com","kakao.com","zalo.me","threema.ch","session.org","element.io","matrix.org","wire.com","guilded.gg","revolt.chat","zulip.com","groupme.com","icq.com")
+    },
+    @{
+        Num   = 17
+        Id    = "blogs_forums"
+        Title = "LinkedIn, Quora, Medium & Fanfic (Substack, Patreon, Wattpad & AO3)"
+        Seeds = @("linkedin.com","licdn.com","lnkd.in","quora.com","quoracdn.net","medium.com","substack.com","patreon.com","patreonusercontent.com","ko-fi.com","buymeacoffee.com","gumroad.com","fanbox.cc","wattpad.com","archiveofourown.org","fanfiction.net","fictionpress.com","royalroad.com","scribblehub.com","letterboxd.com","spacehey.com","myspace.com","livejournal.com","blogger.com","blogspot.com","ghost.org","hashnode.com","dev.to","slashdot.org","news.ycombinator.com","producthunt.com","somethingawful.com","kiwifarms.st","resetera.com","neogaf.com")
+    },
+    @{
+        Num   = 18
+        Id    = "dating_regional"
+        Title = "Dating & Regional Social Apps (Tinder, Bumble, Hinge, VK & Nextdoor)"
+        Seeds = @("tinder.com","gotinder.com","bumble.com","hinge.co","match.com","okcupid.com","pof.com","plentyoffish.com","eharmony.com","badoo.com","zoosk.com","coffee-meets-bagel.com","happn.com","grindr.com","scruff.com","feeld.co","christianmingle.com","jdate.com","ashleymadison.com","seeking.com","tagged.com","meetme.com","skout.com","yubo.live","omegle.com","ome.tv","chatroulette.com","emeraldchat.com","azarlive.com","vk.com","vk.ru","userapi.com","ok.ru","mail.ru","dzen.ru","weibo.com","weibo.cn","xiaohongshu.com","xhscdn.com","zhihu.com","douban.com","kuaishou.com","naver.com","band.us","daum.net","ameblo.jp","mixi.jp","note.com","ptt.cc","dcard.tw","sharechat.com","nextdoor.com","bereal.com","clubhouse.com","aminoapps.com","whisper.sh","yikyak.com","jodel.com","ask.fm","tellonym.me","ngl.link","curiouscat.live","vero.co","fetlife.com")
+    }
 )
 
+# --- Protected Storage & Network Helpers ---
 function Initialize-StateDir {
     if (-not (Test-Path -LiteralPath $StateDir)) {
         New-Item -Path $StateDir -ItemType Directory -Force | Out-Null
     }
     try {
-        $dirItem = Get-Item -LiteralPath $StateDir -Force -ErrorAction SilentlyContinue
-        if ($dirItem) {
-            $dirItem.Attributes = $dirItem.Attributes -bor [System.IO.FileAttributes]::Hidden
-        }
-        & icacls $StateDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $inherit = [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
+        $prop    = [System.Security.AccessControl.PropagationFlags]::None
+
+        $sysSid   = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::LocalSystemSid, $null)
+        $adminSid = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
+        $userSid  = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sysSid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inherit, $prop, [System.Security.AccessControl.AccessControlType]::Allow)))
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminSid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inherit, $prop, [System.Security.AccessControl.AccessControlType]::Allow)))
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($userSid, [System.Security.AccessControl.FileSystemRights]::ReadAndExecute, $inherit, $prop, [System.Security.AccessControl.AccessControlType]::Allow)))
+        Set-Acl -LiteralPath $StateDir -AclObject $acl -ErrorAction SilentlyContinue
     } catch {}
 }
 
@@ -223,7 +311,7 @@ function Read-ProtectedTextFile([string]$Path) {
                 [System.IO.FileAccess]::Read,
                 ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
             )
-            $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+            $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
             return $sr.ReadToEnd()
         } catch {
             Start-Sleep -Milliseconds 60
@@ -235,7 +323,7 @@ function Read-ProtectedTextFile([string]$Path) {
     return $null
 }
 
-function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly = $false) {
+function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly = $false, [bool]$UseBom = $false) {
     Initialize-StateDir
     if (Test-Path -LiteralPath $Path) {
         try {
@@ -246,7 +334,16 @@ function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly =
         } catch {}
     }
 
-    $bytes = $Utf8NoBom.GetBytes($Text)
+    $enc = $(if ($UseBom) { $Utf8WithBom } else { $Utf8NoBom })
+    $preamble = $enc.GetPreamble()
+    $bodyBytes = $enc.GetBytes($Text)
+    $bytes = $bodyBytes
+    if ($preamble.Length -gt 0) {
+        $bytes = New-Object byte[] ($preamble.Length + $bodyBytes.Length)
+        [Array]::Copy($preamble, 0, $bytes, 0, $preamble.Length)
+        [Array]::Copy($bodyBytes, 0, $bytes, $preamble.Length, $bodyBytes.Length)
+    }
+
     $wrote = $false
     for ($attempt = 0; $attempt -lt 6; $attempt++) {
         $fs = $null
@@ -268,7 +365,7 @@ function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly =
         }
     }
     if (-not $wrote) {
-        [System.IO.File]::WriteAllText($Path, $Text, $Utf8NoBom)
+        [System.IO.File]::WriteAllText($Path, $Text, $enc)
     }
 
     if ($ReadOnly) {
@@ -276,6 +373,116 @@ function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly =
             $written = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
             if ($written) { $written.IsReadOnly = $true }
         } catch {}
+    }
+}
+
+function Fetch-UrlText([string]$Url, [bool]$Silent = $false) {
+    $sep = $(if ($Url.Contains("?")) { "&" } else { "?" })
+    $bustUrl = "$Url${sep}t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $wc = $null
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $wc = New-Object System.Net.WebClient
+            $wc.Encoding = [System.Text.Encoding]::UTF8
+            $wc.Headers.Add("Cache-Control", "no-cache")
+            $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.3")
+            return $wc.DownloadString($bustUrl)
+        } catch {
+            if ($attempt -eq 3 -and -not $Silent) {
+                Write-Host "[!] Could not download $Url : $_" -ForegroundColor Yellow
+            }
+            Start-Sleep -Milliseconds 400
+        } finally {
+            if ($wc) { $wc.Dispose() }
+        }
+    }
+    return $null
+}
+
+function Clean-Domain([string]$RawLine, [bool]$EnforceWhitelist = $true) {
+    if ([string]::IsNullOrWhiteSpace($RawLine)) { return $null }
+    $s = ($RawLine -split "#", 2)[0].Trim().ToLowerInvariant()
+    if ([string]::IsNullOrEmpty($s)) { return $null }
+
+    if ($s.StartsWith("0.0.0.0") -or $s.StartsWith("127.0.0.1")) {
+        $parts = $s -split "\s+"
+        if ($parts.Length -ge 2) {
+            $s = $parts[1]
+        } else {
+            return $null
+        }
+    }
+
+    $s = $s -replace '^https?://', ''
+    $s = ($s -split '[/?#:]', 2)[0].Trim('.')
+    if ($s.StartsWith("www.")) {
+        $s = $s.Substring(4)
+    }
+    if ([string]::IsNullOrEmpty($s) -or $s.Length -gt 253) { return $null }
+    if (-not $DomainRegex.IsMatch($s)) { return $null }
+
+    if ($EnforceWhitelist) {
+        if ($SafeWhitelist.Contains($s)) { return $null }
+        $labels = $s.Split('.')
+        for ($i = 1; $i -lt ($labels.Length - 1); $i++) {
+            $parent = [string]::Join(".", $labels, $i, ($labels.Length - $i))
+            if ($SafeWhitelist.Contains($parent)) { return $null }
+        }
+    }
+    return $s
+}
+
+function Sync-LockedDomainSnapshots([bool]$Silent = $false, [bool]$Force = $true) {
+    Initialize-StateDir
+    $hasRaw    = Test-Path -LiteralPath $LockedRawFile
+    $hasSocial = Test-Path -LiteralPath $LockedSocialFile
+    if (-not $Force -and $hasRaw -and $hasSocial) {
+        return
+    }
+
+    if (-not $Silent) {
+        Write-Host "[*] Syncing verified domain snapshots from GitHub into locked $StateDir..." -ForegroundColor Cyan
+    }
+
+    $rawTxt = Fetch-UrlText -Url $RawDomainsUrl -Silent $Silent
+    if (-not [string]::IsNullOrWhiteSpace($rawTxt)) {
+        $validLines = 0
+        foreach ($ln in ($rawTxt -split "`r?`n")) {
+            if ($null -ne (Clean-Domain -RawLine $ln -EnforceWhitelist $true)) {
+                $validLines++
+                if ($validLines -ge 5000) { break }
+            }
+        }
+        if ($validLines -ge 5000) {
+            $seal = Get-EntropySealInfo
+            if ($seal.Sealed -and $hasRaw) {
+                $merged = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $oldRaw = Read-ProtectedTextFile -Path $LockedRawFile
+                if ($oldRaw) {
+                    foreach ($l in ($oldRaw -split "`r?`n")) {
+                        $cd = Clean-Domain -RawLine $l -EnforceWhitelist $true
+                        if ($cd) { [void]$merged.Add($cd) }
+                    }
+                }
+                foreach ($l in ($rawTxt -split "`r?`n")) {
+                    $cd = Clean-Domain -RawLine $l -EnforceWhitelist $true
+                    if ($cd) { [void]$merged.Add($cd) }
+                }
+                $arr = [System.Linq.Enumerable]::ToArray($merged)
+                [Array]::Sort($arr, [System.StringComparer]::Ordinal)
+                Write-ProtectedTextFile -Path $LockedRawFile -Text (($arr -join "`r`n") + "`r`n") -ReadOnly $true
+            } else {
+                Write-ProtectedTextFile -Path $LockedRawFile -Text $rawTxt -ReadOnly $true
+            }
+        } elseif (-not $Silent) {
+            Write-Host "[!] Downloaded raw_domains.txt failed integrity threshold; keeping existing snapshot." -ForegroundColor Yellow
+        }
+    }
+
+    $socTxt = Fetch-UrlText -Url $SocialDomainsUrl -Silent $Silent
+    if (-not [string]::IsNullOrWhiteSpace($socTxt) -and $socTxt.Length -gt 200) {
+        Write-ProtectedTextFile -Path $LockedSocialFile -Text $socTxt -ReadOnly $true
     }
 }
 
@@ -640,7 +847,7 @@ function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
     while ($true) {
         $blockedCount = 18 - $allowedSet.Count
         Write-Host "`n==========================================================================" -ForegroundColor Cyan
-        Write-Host "  EXELE ATOMIC SOCIAL MEDIA & VIDEO LOCKER (1-18) — UNLOCKED" -ForegroundColor White
+        Write-Host "  EXELE ATOMIC SOCIAL MEDIA & VIDEO LOCKER (1-18) - UNLOCKED" -ForegroundColor White
         Write-Host "  Active Status: $blockedCount / 18 Categories BLOCKED (All Blocked by Default)" -ForegroundColor Yellow
         Write-Host "==========================================================================" -ForegroundColor Cyan
 
@@ -659,17 +866,21 @@ function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
         Write-Host "  * Type ALL  to block all 1-18 categories (0 allowed)"
         Write-Host "  * Type NONE to turn off all 1-18 categories (Adult-Only)"
         Write-Host "  * Type PASS to change your Social Media Lock password"
+        Write-Host "  * Type BACK to return to Main Menu without saving changes"
         Write-Host "  * Press [Enter] to save and apply the view shown above"
         Write-Host "==========================================================================" -ForegroundColor Cyan
 
         $inp = ([string](Read-Host "Selection")).Trim()
         if ([string]::IsNullOrEmpty($inp)) {
             if ($allowedSet.Count -eq 18) {
-                return @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
+                return @{ Cancelled = $false; Enabled = $false; AllowedNums = [int[]]@(1..18) }
             }
             $arr = @()
             foreach ($item in $allowedSet) { $arr += [int]$item }
-            return @{ Enabled = $true; AllowedNums = [int[]]@($arr | Sort-Object) }
+            return @{ Cancelled = $false; Enabled = $true; AllowedNums = [int[]]@($arr | Sort-Object) }
+        }
+        if ($inp.Equals("BACK", [System.StringComparison]::OrdinalIgnoreCase) -or $inp.Equals("B", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return @{ Cancelled = $true; Enabled = $enabled; AllowedNums = [int[]]@($CurrentCfg.AllowedNums) }
         }
         if ($inp.Equals("ALL", [System.StringComparison]::OrdinalIgnoreCase)) {
             $allowedSet.Clear()
@@ -690,7 +901,7 @@ function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
             $allowedSet.Clear()
             foreach ($n in $parsed) { [void]$allowedSet.Add([int]$n) }
         } else {
-            Write-Host "[-] Enter numbers 1-18 separated by commas, ALL, NONE, PASS, or press Enter." -ForegroundColor Yellow
+            Write-Host "[-] Enter numbers 1-18 separated by commas, ALL, NONE, PASS, BACK, or press Enter." -ForegroundColor Yellow
         }
     }
 }
@@ -706,103 +917,115 @@ function Classify-SocialDomain([string]$Domain, [string]$SectionHeader) {
     }
     $h = $SectionHeader.ToLowerInvariant()
     if ($h.Contains("youtube")) { return "youtube" }
-    if ($h.Contains("meta")) {
+    if ($h.Contains("instagram")) { return "instagram" }
+    if ($h.Contains("threads")) { return "threads" }
+    if ($h.Contains("whatsapp") -or ($h.Contains("messenger") -and -not $h.Contains("telegram"))) { return "whatsapp_messenger" }
+    if ($h.Contains("meta") -or $h.Contains("facebook")) {
         if ($Domain.Contains("insta") -or $Domain.StartsWith("ig")) { return "instagram" }
         if ($Domain.Contains("threads")) { return "threads" }
         if ($Domain.Contains("whatsapp") -or $Domain -eq "wa.me" -or $Domain.Contains("messenger") -or $Domain -eq "m.me") { return "whatsapp_messenger" }
         return "facebook"
     }
-    if ($h.Contains("twitter") -or $h.Contains("nitter")) { return "twitter_x" }
-    if ($h.Contains("tiktok") -or $h.Contains("bytedance")) { return "tiktok" }
+    if ($h.Contains("twitter") -or $h.Contains("x.com") -or $h.Contains("nitter")) { return "twitter_x" }
+    if ($h.Contains("tiktok") -or $h.Contains("bytedance") -or $h.Contains("lemon8") -or $h.Contains("capcut")) { return "tiktok" }
     if ($h.Contains("reddit")) { return "reddit" }
-    if ($h.Contains("snapchat")) { return "snapchat" }
+    if ($h.Contains("snapchat") -or $h.Contains("bitmoji")) { return "snapchat" }
     if ($h.Contains("discord")) { return "discord" }
-    if ($h.Contains("twitch") -or $h.Contains("kick")) { return "twitch_kick" }
-    if ($h.Contains("video hosting") -or $h.Contains("dailymotion")) { return "video_platforms" }
-    if ($h.Contains("pinterest")) {
-        if ($Domain.Contains("pin")) { return "pinterest" }
-        return "tumblr_imgur"
-    }
-    if ($h.Contains("bluesky") -or $h.Contains("mastodon")) { return "decentralized" }
-    if ($h.Contains("linkedin") -or $h.Contains("quora")) { return "blogs_forums" }
-    if ($h.Contains("telegram") -or $h.Contains("signal")) { return "telegram_messengers" }
-    return "dating_regional"
+    if ($h.Contains("twitch") -or $h.Contains("kick") -or $h.Contains("live stream")) { return "twitch_kick" }
+    if ($h.Contains("video") -or $h.Contains("rumble") -or $h.Contains("vimeo") -or $h.Contains("dailymotion") -or $h.Contains("odysee") -or $h.Contains("bitchute")) { return "video_platforms" }
+    if ($h.Contains("pinterest")) { return "pinterest" }
+    if ($h.Contains("tumblr") -or $h.Contains("imgur") -or $h.Contains("9gag") -or $h.Contains("image") -or $h.Contains("4chan") -or $h.Contains("deviantart") -or $h.Contains("pixiv")) { return "tumblr_imgur" }
+    if ($h.Contains("bluesky") -or $h.Contains("mastodon") -or $h.Contains("fediverse") -or $h.Contains("decentralized") -or $h.Contains("lemmy")) { return "decentralized" }
+    if ($h.Contains("telegram") -or $h.Contains("signal") -or $h.Contains("chat") -or $h.Contains("wechat") -or $h.Contains("viber")) { return "telegram_messengers" }
+    if ($h.Contains("linkedin") -or $h.Contains("quora") -or $h.Contains("medium") -or $h.Contains("substack") -or $h.Contains("patreon") -or $h.Contains("blog") -or $h.Contains("forum") -or $h.Contains("fanfic")) { return "blogs_forums" }
+    if ($h.Contains("dating") -or $h.Contains("regional") -or $h.Contains("tinder") -or $h.Contains("bumble") -or $h.Contains("hinge")) { return "dating_regional" }
+    return "blogs_forums"
 }
 
-function Clean-Domain([string]$RawLine, [bool]$EnforceWhitelist = $true) {
-    if ([string]::IsNullOrWhiteSpace($RawLine)) { return $null }
-    $s = $RawLine.Trim().ToLowerInvariant()
-    if ($s.StartsWith("#")) { return $null }
-    if ($s.StartsWith("https://")) { $s = $s.Substring(8) }
-    elseif ($s.StartsWith("http://")) { $s = $s.Substring(7) }
-    $s = $s.TrimStart('/', "`t", ' ')
-    $slashIdx = $s.IndexOfAny([char[]]@('/', '?', '#', ':'))
-    if ($slashIdx -ge 0) { $s = $s.Substring(0, $slashIdx) }
-    $s = $s.TrimEnd('!', '.', ',', ';', ':')
-    if ($s.StartsWith("www.")) { $s = $s.Substring(4) }
-    if (-not $DomainRegex.IsMatch($s)) { return $null }
-
-    if ($EnforceWhitelist) {
-        $parts = $s.Split('.')
-        $rootDom = $(if ($parts.Length -ge 2) { "$($parts[$parts.Length - 2]).$($parts[$parts.Length - 1])" } else { $s })
-        if ($SafeWhitelist.Contains($s) -or $SafeWhitelist.Contains($rootDom)) { return $null }
+function Build-AdultHostSetFromSnapshot {
+    if (-not (Test-Path -LiteralPath $LockedRawFile)) {
+        Sync-LockedDomainSnapshots -Silent $true -Force $true
     }
-    return $s
-}
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $raw = Read-ProtectedTextFile -Path $LockedRawFile
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $set }
 
-function Fetch-UrlText([string]$Url, [bool]$Silent = $false) {
-    $wc = $null
-    try {
-        $wc = New-Object System.Net.WebClient
-        $wc.Encoding = [System.Text.Encoding]::UTF8
-        $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.2")
-        $wc.Headers.Add("Cache-Control", "no-cache")
-        $sep = $(if ($Url.Contains("?")) { "&" } else { "?" })
-        $bustUrl = "$Url$($sep)t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
-        return $wc.DownloadString($bustUrl)
-    } catch {
-        if (-not $Silent) {
-            Write-Host "[-] Could not fetch $Url : $_" -ForegroundColor Yellow
+    foreach ($line in ($raw -split "`r?`n")) {
+        $d = Clean-Domain -RawLine $line -EnforceWhitelist $true
+        if ($null -ne $d) {
+            [void]$set.Add($d)
+            [void]$set.Add("www.$d")
         }
-        return $null
-    } finally {
-        if ($wc) { $wc.Dispose() }
     }
+    return $set
 }
 
-function Sync-LockedDomainSnapshots([bool]$Silent = $false) {
-    Initialize-StateDir
-    $remoteRaw = Fetch-UrlText -Url $RawDomainsUrl -Silent $Silent
-    if ($remoteRaw) {
-        $validCheck = 0
-        foreach ($ln in $remoteRaw.Split([char[]]@("`r", "`n"), [System.StringSplitOptions]::RemoveEmptyEntries)) {
-            if (Clean-Domain -RawLine $ln -EnforceWhitelist $true) {
-                $validCheck++
-                if ($validCheck -ge 500) { break }
+function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
+    $out = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($null -eq $SocialCfg -or (-not [bool]$SocialCfg.Enabled)) {
+        return $out
+    }
+
+    $allowedIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $SocialCfg.AllowedNums) {
+        foreach ($num in @($SocialCfg.AllowedNums)) {
+            foreach ($p in $SocialPlatforms) {
+                if ([int]$p.Num -eq [int]$num) {
+                    [void]$allowedIds.Add([string]$p.Id)
+                }
             }
         }
-        if ($validCheck -ge 500) {
-            Write-ProtectedTextFile -Path $LockedRawFile -Text $remoteRaw -ReadOnly $true
+    }
+    if ($allowedIds.Count -ge 18) { return $out }
+
+    $neverBlock = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
+        "github.com","www.github.com","githubusercontent.com","raw.githubusercontent.com","github.io","localhost"
+    ), [System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($p in $SocialPlatforms) {
+        if (-not $allowedIds.Contains([string]$p.Id)) {
+            foreach ($sd in $p.Seeds) {
+                $cleanSeed = Clean-Domain -RawLine $sd -EnforceWhitelist $false
+                if ($cleanSeed -and -not $neverBlock.Contains($cleanSeed)) {
+                    [void]$out.Add($cleanSeed)
+                    [void]$out.Add("www.$cleanSeed")
+                }
+            }
         }
     }
 
-    $remoteSocial = Fetch-UrlText -Url $SocialDomainsUrl -Silent $true
-    if ($remoteSocial -and $remoteSocial.Length -gt 200) {
-        Write-ProtectedTextFile -Path $LockedSocialFile -Text $remoteSocial -ReadOnly $true
+    if (-not (Test-Path -LiteralPath $LockedSocialFile)) {
+        Sync-LockedDomainSnapshots -Silent $true -Force $false
     }
+    $rawSoc = Read-ProtectedTextFile -Path $LockedSocialFile
+    if (-not [string]::IsNullOrWhiteSpace($rawSoc)) {
+        $section = ""
+        foreach ($line in ($rawSoc -split "`r?`n")) {
+            $trimmed = $line.Trim()
+            if ([string]::IsNullOrEmpty($trimmed)) { continue }
+            if ($trimmed.StartsWith("#")) {
+                $section = $trimmed
+                continue
+            }
+            $dom = Clean-Domain -RawLine $trimmed -EnforceWhitelist $false
+            if ($null -ne $dom -and -not $neverBlock.Contains($dom)) {
+                $catId = Classify-SocialDomain -Domain $dom -SectionHeader $section
+                if (-not $allowedIds.Contains($catId)) {
+                    [void]$out.Add($dom)
+                    [void]$out.Add("www.$dom")
+                }
+            }
+        }
+    }
+    return $out
 }
 
 function Format-HostsMarkerBlock($HostSet, [string]$StartM, [string]$EndM) {
     if ($null -eq $HostSet -or $HostSet.Count -eq 0) { return "" }
-    $sorted = New-Object string[] ([int]$HostSet.Count)
-    $idx = 0
-    foreach ($item in $HostSet) {
-        $sorted[$idx] = [string]$item
-        $idx++
-    }
-    [System.Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    $sorted = [System.Linq.Enumerable]::ToArray($HostSet)
+    [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
 
-    $sb = New-Object System.Text.StringBuilder ([int]($sorted.Length * 22))
+    $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine($StartM)
     $total = $sorted.Length
     for ($i = 0; $i -lt $total; $i += 9) {
@@ -814,81 +1037,6 @@ function Format-HostsMarkerBlock($HostSet, [string]$StartM, [string]$EndM) {
     return $sb.ToString()
 }
 
-function Build-AdultHostSetFromSnapshot {
-    $hostSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    if (-not (Test-Path -LiteralPath $LockedRawFile)) {
-        Sync-LockedDomainSnapshots -Silent $true
-    }
-    if (-not (Test-Path -LiteralPath $LockedRawFile)) { return ,$hostSet }
-
-    $rawText = Read-ProtectedTextFile -Path $LockedRawFile
-    if ([string]::IsNullOrWhiteSpace($rawText)) { return ,$hostSet }
-
-    foreach ($line in $rawText.Split([char[]]@("`r", "`n"), [System.StringSplitOptions]::RemoveEmptyEntries)) {
-        $d = Clean-Domain -RawLine $line -EnforceWhitelist $true
-        if ($d) {
-            [void]$hostSet.Add($d)
-            [void]$hostSet.Add("www.$d")
-        }
-    }
-    return ,$hostSet
-}
-
-function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
-    $outSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    if (-not $SocialCfg.Enabled) { return ,$outSet }
-
-    $allowedLookup = [System.Collections.Generic.HashSet[int]]::new()
-    foreach ($n in @($SocialCfg.AllowedNums)) { [void]$allowedLookup.Add([int]$n) }
-
-    $grouped = @{}
-    foreach ($p in $SocialPlatforms) {
-        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($sd in $p.Seeds) { [void]$set.Add($sd.ToLowerInvariant()) }
-        $grouped[$p.Id] = $set
-    }
-
-    if (Test-Path -LiteralPath $LockedSocialFile) {
-        $socialText = Read-ProtectedTextFile -Path $LockedSocialFile
-        if ($socialText) {
-            $currentSection = ""
-            foreach ($sLine in $socialText.Split([char[]]@("`r", "`n"), [System.StringSplitOptions]::RemoveEmptyEntries)) {
-                $trimmed = $sLine.Trim()
-                if ($trimmed.StartsWith("#") -and $trimmed.Contains("---")) {
-                    $currentSection = $trimmed
-                } else {
-                    $dom = Clean-Domain -RawLine $trimmed -EnforceWhitelist $false
-                    if ($dom) {
-                        $platId = Classify-SocialDomain -Domain $dom -SectionHeader $currentSection
-                        if ($grouped.ContainsKey($platId)) {
-                            [void]$grouped[$platId].Add($dom)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    $baseBlocked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($p in $SocialPlatforms) {
-        if (-not $allowedLookup.Contains([int]$p.Num)) {
-            foreach ($d in $grouped[$p.Id]) {
-                [void]$baseBlocked.Add($d)
-            }
-        }
-    }
-
-    foreach ($d in $baseBlocked) {
-        [void]$outSet.Add($d)
-        if (-not $d.StartsWith("www.")) { [void]$outSet.Add("www.$d") }
-        if (($d.Split('.').Length -eq 2) -and -not ($d.StartsWith("m.") -or $d.StartsWith("api.") -or $d.StartsWith("cdn."))) {
-            [void]$outSet.Add("m.$d")
-        }
-    }
-    return ,$outSet
-}
-
-# --- Hosts File I/O, Override Stripping & Integrity Checks ---
 function Extract-MarkedSection([string]$HostsText, [string]$StartM, [string]$EndM) {
     if ([string]::IsNullOrEmpty($HostsText)) { return "" }
     $sIdx = $HostsText.IndexOf($StartM)
@@ -906,7 +1054,7 @@ function Replace-OrRemoveBlock([string]$HostsText, [string]$StartM, [string]$End
         $before = $HostsText.Substring(0, $sIdx).TrimEnd()
         $after  = $HostsText.Substring($eIdx + $EndM.Length).TrimStart("`r", "`n")
         if (-not [string]::IsNullOrEmpty($NewBlockText)) {
-            return $before + "`r`n`r`n" + $NewBlockText + ($(if ($after) { "`r`n" + $after } else { "" }))
+            return $before + "`r`n`r`n" + $NewBlockText + ($(if ($after) { "`r`n" + $after } else { "`r`n" }))
         } else {
             return $before + ($(if ($after) { "`r`n" + $after } else { "`r`n" }))
         }
@@ -974,7 +1122,7 @@ function Read-HostsFileSafely {
     $sr = $null
     try {
         $fs = New-Object System.IO.FileStream($targetHosts, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
-        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
         return $sr.ReadToEnd()
     } catch {
         return "# Windows Hosts File`r`n127.0.0.1 localhost`r`n::1 localhost`r`n"
@@ -1085,6 +1233,10 @@ function Apply-AuthorizedHostsState([bool]$AdultEnabled, [hashtable]$SocialCfg, 
     $seal = Get-EntropySealInfo
     if ($seal.Sealed) { $AdultEnabled = $true }
 
+    if (-not $Silent) {
+        Write-Host "[*] Applying authorized blocklists to Windows hosts file..." -ForegroundColor Cyan
+    }
+
     $rawSha = $(if (Test-Path -LiteralPath $LockedRawFile) { Get-StringSha256Hex -Text (Read-ProtectedTextFile -Path $LockedRawFile) } else { "" })
     Save-AdultState -AdultEnabled $AdultEnabled -RawSha256 $rawSha -UpdatingUntilTicks ([DateTime]::UtcNow.AddSeconds(12).Ticks)
 
@@ -1182,7 +1334,7 @@ function Start-HostsWatcherDaemon {
                     if (-not [string]::IsNullOrEmpty($rawBackupText)) {
                         Write-ProtectedTextFile -Path $LockedRawFile -Text $rawBackupText -ReadOnly $true
                     } else {
-                        Sync-LockedDomainSnapshots -Silent $true
+                        Sync-LockedDomainSnapshots -Silent $true -Force $true
                     }
                 }
 
@@ -1308,15 +1460,18 @@ function Start-HostsWatcherDaemon {
 
 # --- Install Scheduled Tasks (Weekly GitHub Sync + Real-Time Exele-Watcher) ---
 function Test-IsWatcherRunning {
-    $createdNew = $false
-    $m = $null
+    $existing = $null
     try {
-        $m = New-Object System.Threading.Mutex($false, $WatcherMutexName, [ref]$createdNew)
-        return (-not $createdNew)
-    } catch {
+        $existing = [System.Threading.Mutex]::OpenExisting($WatcherMutexName)
         return $true
+    } catch [System.Threading.WaitHandleCannotBeOpenedException] {
+        return $false
+    } catch [System.UnauthorizedAccessException] {
+        return $true
+    } catch {
+        return $false
     } finally {
-        if ($m) { $m.Dispose() }
+        if ($existing) { $existing.Dispose() }
     }
 }
 
@@ -1327,7 +1482,7 @@ function Install-BackgroundServices([bool]$Silent = $false) {
             if ($PSCommandPath -ne $LocalScript) {
                 $srcTxt = Read-ProtectedTextFile -Path $PSCommandPath
                 if ($srcTxt) {
-                    Write-ProtectedTextFile -Path $LocalScript -Text $srcTxt -ReadOnly $true
+                    Write-ProtectedTextFile -Path $LocalScript -Text $srcTxt -ReadOnly $true -UseBom $true
                 }
             }
         } else {
@@ -1336,7 +1491,7 @@ function Install-BackgroundServices([bool]$Silent = $false) {
                 $selfTxt = $MyInvocation.MyCommand.ScriptBlock.ToString()
             }
             if ($selfTxt) {
-                Write-ProtectedTextFile -Path $LocalScript -Text $selfTxt -ReadOnly $true
+                Write-ProtectedTextFile -Path $LocalScript -Text $selfTxt -ReadOnly $true -UseBom $true
             }
         }
 
@@ -1361,7 +1516,13 @@ function Install-BackgroundServices([bool]$Silent = $false) {
         $watchSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         Register-ScheduledTask -TaskName $WatcherTaskName -Action $watchAction -Trigger @($trigBootWatch, $trigWatchdog) -Principal $principal -Settings $watchSettings -Force | Out-Null
 
-        Start-ScheduledTask -TaskName $WatcherTaskName -ErrorAction SilentlyContinue
+        if (-not (Test-IsWatcherRunning)) {
+            Start-ScheduledTask -TaskName $WatcherTaskName -ErrorAction SilentlyContinue
+            for ($w = 0; $w -lt 12; $w++) {
+                if (Test-IsWatcherRunning) { break }
+                Start-Sleep -Milliseconds 200
+            }
+        }
 
         if (-not $Silent) {
             Write-Host "[+] Registered & started real-time self-healing daemon ($WatcherTaskName) + weekly sync ($TaskName)." -ForegroundColor Green
@@ -1371,6 +1532,42 @@ function Install-BackgroundServices([bool]$Silent = $false) {
             Write-Host "[!] Could not register Scheduled Tasks: $_" -ForegroundColor Yellow
         }
     }
+}
+
+function Invoke-ExeleApplyPipeline([bool]$AdultEnabled, [hashtable]$SocialCfg, [bool]$ForceSync = $false) {
+    if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
+        Save-SocialConfig -Enabled $SocialCfg.Enabled -AllowedNums $SocialCfg.AllowedNums
+    }
+
+    Sync-LockedDomainSnapshots -Silent $false -Force $ForceSync
+    $counts = Apply-AuthorizedHostsState -AdultEnabled $AdultEnabled -SocialCfg $SocialCfg -Silent $false
+    Enforce-BrowserDohLockdown -Silent $false
+    Install-BackgroundServices -Silent $false
+
+    $sealNow   = Get-EntropySealInfo
+    $stateNow  = Load-AdultState
+    $watchNow  = Test-IsWatcherRunning
+    $blockedCt = $(if ($SocialCfg.Enabled) { 18 - $SocialCfg.AllowedNums.Count } else { 0 })
+
+    $adultSummary = $(if ($stateNow.AdultEnabled) { ("{0:N0} verified hostnames BLOCKED" -f $counts.AdultCount) } else { "OFF (Unsealed Switch)" })
+    $sealSummary  = $(if ($sealNow.Sealed) { "PERMANENTLY SEALED ($($sealNow.Fingerprint))" } else { "Unsealed (Switchable)" })
+    $watchSummary = $(if ($watchNow) { "ACTIVE (Exele-Watcher real-time self-healing daemon)" } else { "SCHEDULED (Exele-Watcher starting in background)" })
+    $socSummary   = $(if ($SocialCfg.Enabled) { ("{0} / 18 categories BLOCKED ({1:N0} social hostnames)" -f $blockedCt, $counts.SocialCount) } else { "0 / 18 categories BLOCKED (Adult-Only)" })
+
+    Write-Host "`n[+] Exele Windows v9.3 Configuration Applied!" -ForegroundColor Green
+    Write-Host "    Adult Content : $adultSummary"
+    Write-Host "    Entropy Seal  : $sealSummary"
+    Write-Host "    Hosts Watcher : $watchSummary"
+    Write-Host "    Social Media  : $socSummary"
+}
+
+function Wait-ReturnToMenu {
+    Write-Host ""
+    $nav = ([string](Read-Host "Press Enter to return to main menu (or type 0 to exit)")).Trim()
+    if ($nav -eq "0" -or $nav.Equals("q", [System.StringComparison]::OrdinalIgnoreCase) -or $nav.Equals("exit", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    return $true
 }
 
 # ==============================================================================
@@ -1390,154 +1587,202 @@ try {
     $socialCfg  = Load-SocialConfig
 
     if ($NonInteractive) {
-        Sync-LockedDomainSnapshots -Silent $true
+        Sync-LockedDomainSnapshots -Silent $true -Force $true
         [void](Apply-AuthorizedHostsState -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -Silent $true)
         Enforce-BrowserDohLockdown -Silent $true
         Install-BackgroundServices -Silent $true
         exit 0
     }
 
-    if ($DisableAdult) {
-        if ($sealInfo.Sealed) {
-            Write-Host "[-] Permanent Cryptographic Entropy Seal ($($sealInfo.Fingerprint)) is active. Adult blocking cannot be turned off." -ForegroundColor Red
-            return
-        }
-        $adultState.AdultEnabled = $false
-        Write-Host "[*] Unsealed Adult Content switch flipped to OFF." -ForegroundColor Yellow
-    } elseif ($EnableAdult) {
-        $adultState.AdultEnabled = $true
-        Write-Host "[*] Adult Content switch flipped to ON." -ForegroundColor Green
-    }
+    $hasOneShotCliFlags = (
+        $Mode -gt 0 -or
+        $AdultOnly -or
+        $WithSocial -or
+        $RemoveSocial -or
+        (-not [string]::IsNullOrWhiteSpace($AllowSocial)) -or
+        $SealAdult -or
+        $DisableAdult -or
+        $EnableAdult -or
+        $Force
+    )
 
-    if ($SealAdult) {
-        if (Invoke-CryptographicEntropySeal) {
-            $sealInfo = Get-EntropySealInfo
-            $adultState.AdultEnabled = $true
-        }
-    }
-
-    if ($AdultOnly -or $RemoveSocial -or $Mode -eq 3) {
-        if (-not (Confirm-SocialPassword)) {
-            Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
-            return
-        }
-        $socialCfg = @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
-        Save-SocialConfig -Enabled $false -AllowedNums ([int[]]@(1..18))
-    } elseif ($WithSocial -or $AllowSocial -or $Mode -eq 2) {
-        if (-not (Confirm-SocialPassword)) {
-            Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
-            return
-        }
-        $parsedAllow = $(if ($AllowSocial) { Parse-AllowedNumbersString -RawText $AllowSocial } else { [int[]]@() })
-        $socialCfg = @{ Enabled = $true; AllowedNums = $parsedAllow }
-        Save-SocialConfig -Enabled $true -AllowedNums $parsedAllow
-    } elseif ($Mode -eq 1 -or $SealAdult -or $DisableAdult -or $EnableAdult) {
-        if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
-            Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
-        }
-    } else {
-        while ($true) {
-            $sealInfo   = Get-EntropySealInfo
-            $adultBadge = $(if ($adultState.AdultEnabled) { "ACTIVE (Verified raw_domains.txt)" } else { "OFF (Unsealed Switch)" })
-            $sealBadge  = $(if ($sealInfo.Sealed) { "PERMANENTLY SEALED ($($sealInfo.Fingerprint))" } else { "UNSEALED (Switchable)" })
-            $watchBadge = $(if (Test-IsWatcherRunning) { "RUNNING (Exele-Watcher)" } else { "READY TO START" })
-            $blockedNow = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
-            $pwdBadge   = $(if (Test-HasSocialPassword) { "PASSWORD LOCKED" } else { "SET PASSWORD ON FIRST EDIT" })
-
-            Write-Host "`n==========================================================================" -ForegroundColor Cyan
-            Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9.2)" -ForegroundColor White
-            Write-Host "  Adult Content Blocklist : $adultBadge" -ForegroundColor $(if ($adultState.AdultEnabled) { "Green" } else { "Yellow" })
-            Write-Host "  Adult Cryptographic Seal: $sealBadge" -ForegroundColor $(if ($sealInfo.Sealed) { "Cyan" } else { "Yellow" })
-            Write-Host "  Hosts Self-Healing Watch: $watchBadge" -ForegroundColor Green
-            Write-Host "  Social Media (1-18)     : $blockedNow / 18 Blocked [$pwdBadge]" -ForegroundColor Yellow
-            Write-Host "==========================================================================" -ForegroundColor Cyan
-            Write-Host "  [1] Sync Latest Blocklists from GitHub & Apply Now (Default)"
-            Write-Host "  [2] Configure Social Media & Video Atomization [1-18] (Password Locked)"
-            Write-Host "  [3] Turn OFF All Social Media Blocking — Adult-Only (Password Locked)"
+    if ($hasOneShotCliFlags) {
+        if ($DisableAdult) {
             if ($sealInfo.Sealed) {
-                Write-Host "  [4] Adult On/Off Switch [LOCKED PERMANENTLY BY ENTROPY SEAL]" -ForegroundColor DarkGray
-                Write-Host "  [5] Cryptographic Entropy Seal [ALREADY FORGED]" -ForegroundColor DarkGray
-            } else {
-                $nextToggle = $(if ($adultState.AdultEnabled) { "Turn OFF" } else { "Turn ON" })
-                Write-Host "  [4] Flip Unsealed Adult Blocklist Switch ($nextToggle)"
-                Write-Host "  [5] Forge Permanent Cryptographic Entropy Seal (Irreversible Adult Lock)"
+                Write-Host "[-] Permanent Cryptographic Entropy Seal ($($sealInfo.Fingerprint)) is active. Adult blocking cannot be turned off." -ForegroundColor Red
+                return
             }
-            Write-Host "==========================================================================" -ForegroundColor Cyan
+            $adultState.AdultEnabled = $false
+            Write-Host "[*] Unsealed Adult Content switch flipped to OFF." -ForegroundColor Yellow
+        } elseif ($EnableAdult) {
+            $adultState.AdultEnabled = $true
+            Write-Host "[*] Adult Content switch flipped to ON." -ForegroundColor Green
+        }
 
-            $choice = ([string](Read-Host "Select an option [1-5] (Press Enter for [1])")).Trim()
-            if ([string]::IsNullOrEmpty($choice) -or $choice -eq "1") {
-                if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
-                    Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
-                }
-                break
-            } elseif ($choice -eq "2") {
-                if (Confirm-SocialPassword) {
-                    if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
-                        $socialCfg = @{ Enabled = $true; AllowedNums = [int[]]@() }
-                    }
-                    $socialCfg = Show-AtomicSocialMenu -CurrentCfg $socialCfg
-                    Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
-                    break
-                }
-            } elseif ($choice -eq "3") {
-                if (Confirm-SocialPassword) {
-                    $socialCfg = @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
-                    Save-SocialConfig -Enabled $false -AllowedNums ([int[]]@(1..18))
-                    break
-                }
-            } elseif ($choice -eq "4") {
-                if ($sealInfo.Sealed) {
-                    Write-Host "[-] Permanent Cryptographic Entropy Seal is active. Adult blocking cannot be disabled." -ForegroundColor Red
-                } else {
-                    $adultState.AdultEnabled = (-not $adultState.AdultEnabled)
-                    $statusWord = $(if ($adultState.AdultEnabled) { "ON" } else { "OFF" })
-                    Write-Host "[+] Adult Content switch set to $statusWord." -ForegroundColor Green
-                    break
-                }
-            } elseif ($choice -eq "5") {
-                if (Invoke-CryptographicEntropySeal) {
-                    $adultState.AdultEnabled = $true
-                    break
-                }
+        if ($SealAdult) {
+            if (Invoke-CryptographicEntropySeal) {
+                $sealInfo = Get-EntropySealInfo
+                $adultState.AdultEnabled = $true
             }
         }
-    }
 
-    Write-Host "[*] Syncing verified domain snapshots from GitHub into locked C:\ProgramData\Exele..." -ForegroundColor Cyan
-    Sync-LockedDomainSnapshots -Silent $false
-    if (-not (Test-Path -LiteralPath $LockedRawFile)) {
-        Write-Host "[-] Could not reach GitHub and no local raw_domains.txt snapshot exists yet. Check internet connection." -ForegroundColor Red
+        if ($AdultOnly -or $RemoveSocial -or $Mode -eq 3) {
+            if (-not (Confirm-SocialPassword)) {
+                Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
+                return
+            }
+            $socialCfg = @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
+            Save-SocialConfig -Enabled $false -AllowedNums ([int[]]@(1..18))
+        } elseif ($WithSocial -or $AllowSocial -or $Mode -eq 2) {
+            if (-not (Confirm-SocialPassword)) {
+                Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
+                return
+            }
+            $parsedAllow = $(if ($AllowSocial) { Parse-AllowedNumbersString -RawText $AllowSocial } else { [int[]]@() })
+            $socialCfg = @{ Enabled = $true; AllowedNums = $parsedAllow }
+            Save-SocialConfig -Enabled $true -AllowedNums $parsedAllow
+        }
+
+        $forceDownload = ($Force -or $Mode -eq 1 -or (-not (Test-Path -LiteralPath $LockedRawFile)))
+        Invoke-ExeleApplyPipeline -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -ForceSync $forceDownload
         return
     }
 
-    Write-Host "[*] Applying authorized blocklists to Windows hosts file..." -ForegroundColor Cyan
-    $counts = Apply-AuthorizedHostsState -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -Silent $false
-    Enforce-BrowserDohLockdown -Silent $false
-    Install-BackgroundServices -Silent $false
+    # Interactive Persistent Controller Menu
+    while ($true) {
+        $adultState = Load-AdultState
+        $sealInfo   = Get-EntropySealInfo
+        $socialCfg  = Load-SocialConfig
 
-    $sealFinal = Get-EntropySealInfo
-    $blockedCategories = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
+        $adultBadge = $(if ($adultState.AdultEnabled) { "ACTIVE (Verified raw_domains.txt)" } else { "OFF (Unsealed Switch)" })
+        $sealBadge  = $(if ($sealInfo.Sealed) { "PERMANENTLY SEALED ($($sealInfo.Fingerprint))" } else { "UNSEALED (Switchable)" })
+        $watchBadge = $(if (Test-IsWatcherRunning) { "RUNNING (Exele-Watcher)" } else { "READY TO START" })
+        $blockedNow = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
+        $pwdBadge   = $(if (Test-HasSocialPassword) { "PASSWORD LOCKED" } else { "SET PASSWORD ON FIRST EDIT" })
 
-    Write-Host "`n[+] Exele Windows v9.2 Setup Complete!" -ForegroundColor Green
-    if ($adultState.AdultEnabled) {
-        Write-Host "    Adult Content : $($counts.AdultCount.ToString('N0')) verified hostnames BLOCKED" -ForegroundColor Green
-    } else {
-        Write-Host "    Adult Content : OFF (Unsealed Switch)" -ForegroundColor Yellow
-    }
-    Write-Host "    Entropy Seal  : $(if ($sealFinal.Sealed) { "SEALED ($($sealFinal.Fingerprint))" } else { 'Unsealed (Switchable)' })" -ForegroundColor Cyan
-    Write-Host "    Hosts Watcher : ACTIVE ($WatcherTaskName real-time self-healing daemon)" -ForegroundColor Green
-    Write-Host "    Social Media  : $blockedCategories / 18 categories BLOCKED ($($counts.SocialCount.ToString('N0')) social hostnames)" -ForegroundColor Green
-} catch {
-    if (-not $NonInteractive -and -not $Watcher) {
-        Write-Host "`n[-] Exele encountered an unexpected error: $_" -ForegroundColor Red
-        if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
-            Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor Yellow
+        Write-Host "`n==========================================================================" -ForegroundColor Cyan
+        Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9.3)" -ForegroundColor White
+        Write-Host "  Adult Content Blocklist : $adultBadge" -ForegroundColor $(if ($adultState.AdultEnabled) { "Green" } else { "Yellow" })
+        Write-Host "  Adult Cryptographic Seal: $sealBadge" -ForegroundColor $(if ($sealInfo.Sealed) { "Cyan" } else { "Yellow" })
+        Write-Host "  Hosts Self-Healing Watch: $watchBadge" -ForegroundColor $(if ($watchBadge.StartsWith("RUNNING")) { "Green" } else { "Yellow" })
+        Write-Host "  Social Media (1-18)     : $blockedNow / 18 Blocked [$pwdBadge]" -ForegroundColor Yellow
+        Write-Host "==========================================================================" -ForegroundColor Cyan
+        Write-Host "  [1] Sync Latest Blocklists from GitHub & Apply Now"
+        Write-Host "  [2] Configure Social Media & Video Atomization [1-18] (Password Locked)"
+        Write-Host "  [3] Turn OFF All Social Media Blocking - Adult-Only (Password Locked)"
+        if ($sealInfo.Sealed) {
+            Write-Host "  [4] Adult On/Off Switch [LOCKED PERMANENTLY BY ENTROPY SEAL]" -ForegroundColor DarkGray
+            Write-Host "  [5] Cryptographic Entropy Seal [ALREADY FORGED]" -ForegroundColor DarkGray
+        } else {
+            $nextToggle = $(if ($adultState.AdultEnabled) { "Turn OFF" } else { "Turn ON" })
+            Write-Host "  [4] Flip Unsealed Adult Blocklist Switch ($nextToggle)"
+            Write-Host "  [5] Forge Permanent Cryptographic Entropy Seal (Irreversible Adult Lock)"
         }
-    } else {
-        throw
+        Write-Host "  [0] Exit"
+        Write-Host "==========================================================================" -ForegroundColor Cyan
+
+        $choice = ([string](Read-Host "Select an option [0-5]")).Trim()
+        if ([string]::IsNullOrEmpty($choice)) {
+            continue
+        }
+
+        if ($choice -eq "0" -or $choice.Equals("q", [System.StringComparison]::OrdinalIgnoreCase) -or $choice.Equals("exit", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $global:ExeleCleanInteractiveExit = $true
+            Write-Host "[+] Exiting Exele. Background protection remains active." -ForegroundColor Cyan
+            break
+        }
+        elseif ($choice -eq "1") {
+            Invoke-ExeleApplyPipeline -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -ForceSync $true
+            if (-not (Wait-ReturnToMenu)) {
+                $global:ExeleCleanInteractiveExit = $true
+                break
+            }
+        }
+        elseif ($choice -eq "2") {
+            if (-not (Confirm-SocialPassword)) {
+                Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
+                if (-not (Wait-ReturnToMenu)) {
+                    $global:ExeleCleanInteractiveExit = $true
+                    break
+                }
+                continue
+            }
+            $menuResult = Show-AtomicSocialMenu -CurrentCfg $socialCfg
+            if (-not $menuResult.Cancelled) {
+                $socialCfg = @{
+                    Enabled     = [bool]$menuResult.Enabled
+                    AllowedNums = [int[]]@($menuResult.AllowedNums)
+                }
+                Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
+                Invoke-ExeleApplyPipeline -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -ForceSync $false
+                if (-not (Wait-ReturnToMenu)) {
+                    $global:ExeleCleanInteractiveExit = $true
+                    break
+                }
+            }
+        }
+        elseif ($choice -eq "3") {
+            if (-not (Confirm-SocialPassword)) {
+                Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
+                if (-not (Wait-ReturnToMenu)) {
+                    $global:ExeleCleanInteractiveExit = $true
+                    break
+                }
+                continue
+            }
+            $socialCfg = @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
+            Save-SocialConfig -Enabled $false -AllowedNums ([int[]]@(1..18))
+            Invoke-ExeleApplyPipeline -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -ForceSync $false
+            if (-not (Wait-ReturnToMenu)) {
+                $global:ExeleCleanInteractiveExit = $true
+                break
+            }
+        }
+        elseif ($choice -eq "4") {
+            if ($sealInfo.Sealed) {
+                Write-Host "[-] Permanent Cryptographic Entropy Seal ($($sealInfo.Fingerprint)) is active. Adult blocking cannot be turned off." -ForegroundColor Red
+                if (-not (Wait-ReturnToMenu)) {
+                    $global:ExeleCleanInteractiveExit = $true
+                    break
+                }
+                continue
+            }
+            $newAdult = (-not $adultState.AdultEnabled)
+            $stateWord = $(if ($newAdult) { "ON" } else { "OFF" })
+            Write-Host "[*] Unsealed Adult Content switch flipped to $stateWord." -ForegroundColor Yellow
+            Invoke-ExeleApplyPipeline -AdultEnabled $newAdult -SocialCfg $socialCfg -ForceSync $false
+            if (-not (Wait-ReturnToMenu)) {
+                $global:ExeleCleanInteractiveExit = $true
+                break
+            }
+        }
+        elseif ($choice -eq "5") {
+            if ($sealInfo.Sealed) {
+                Write-Host "[*] Permanent Cryptographic Entropy Seal is already active ($($sealInfo.Fingerprint))." -ForegroundColor Cyan
+                if (-not (Wait-ReturnToMenu)) {
+                    $global:ExeleCleanInteractiveExit = $true
+                    break
+                }
+                continue
+            }
+            if (Invoke-CryptographicEntropySeal) {
+                Invoke-ExeleApplyPipeline -AdultEnabled $true -SocialCfg $socialCfg -ForceSync $false
+            }
+            if (-not (Wait-ReturnToMenu)) {
+                $global:ExeleCleanInteractiveExit = $true
+                break
+            }
+        }
+        else {
+            Write-Host "[-] Invalid selection '$choice'. Enter a number from 0 to 5." -ForegroundColor Yellow
+        }
     }
-} finally {
-    if (-not $NonInteractive -and -not $Watcher -and -not $env:EXELE_ELEVATED_WRAPPER) {
+} catch {
+    Write-Host "`n[-] Exele encountered an error: $_" -ForegroundColor Red
+    if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
+        Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor Yellow
+    }
+    if (-not $env:EXELE_ELEVATED_WRAPPER) {
         Write-Host ""
         [void](Read-Host "Press Enter to close")
     }
