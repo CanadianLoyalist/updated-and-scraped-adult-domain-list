@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Exele Standalone Windows Client (v9 - Self-Healing Hosts Watcher, Entropy Seal & 1-18 Social Locker)
+    Exele Standalone Windows Client (v9.1 - Self-Healing Hosts Watcher, Entropy Seal & 1-18 Social Locker)
     Repository: https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list
 #>
 param(
@@ -20,30 +20,74 @@ param(
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-# 1. Self-Elevate to Administrator if not already running as Admin
+# 1. Self-Elevate to Administrator using Base64 -EncodedCommand (immune to spaces, parentheses & MotW)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
     Write-Host "[*] Requesting Administrator privileges..." -ForegroundColor Yellow
-    $argStr = ""
-    if ($Mode -gt 0)    { $argStr += " -Mode $Mode" }
-    if ($AdultOnly)    { $argStr += " -AdultOnly" }
-    if ($WithSocial)   { $argStr += " -WithSocial" }
-    if ($RemoveSocial) { $argStr += " -RemoveSocial" }
-    if ($AllowSocial)  { $argStr += " -AllowSocial `"$AllowSocial`"" }
-    if ($SealAdult)    { $argStr += " -SealAdult" }
-    if ($DisableAdult) { $argStr += " -DisableAdult" }
-    if ($EnableAdult)  { $argStr += " -EnableAdult" }
-    if ($Watcher)      { $argStr += " -Watcher" }
-    if ($Force)        { $argStr += " -Force" }
-    if ($NonInteractive) { $argStr += " -NonInteractive" }
+    $argList = New-Object System.Collections.Generic.List[string]
+    if ($Mode -gt 0)      { $argList.Add("-Mode $Mode") }
+    if ($AdultOnly)      { $argList.Add("-AdultOnly") }
+    if ($WithSocial)     { $argList.Add("-WithSocial") }
+    if ($RemoveSocial)   { $argList.Add("-RemoveSocial") }
+    if ($AllowSocial)    {
+        $safeAllow = $AllowSocial.Replace("'", "''")
+        $argList.Add("-AllowSocial '$safeAllow'")
+    }
+    if ($SealAdult)      { $argList.Add("-SealAdult") }
+    if ($DisableAdult)   { $argList.Add("-DisableAdult") }
+    if ($EnableAdult)    { $argList.Add("-EnableAdult") }
+    if ($Watcher)        { $argList.Add("-Watcher") }
+    if ($Force)          { $argList.Add("-Force") }
+    if ($NonInteractive) { $argList.Add("-NonInteractive") }
+    $argStr = $(if ($argList.Count -gt 0) { " " + ($argList -join " ") } else { "" })
 
-    if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
-        $cmd = "& `"$PSCommandPath`"$argStr; Read-Host `"`nPress Enter to close`""
+    if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
+        $escapedPath = $PSCommandPath.Replace("'", "''")
+        $bootstrap = @"
+`$env:EXELE_ELEVATED_WRAPPER = '1'
+try {
+    Unblock-File -LiteralPath '$escapedPath' -ErrorAction SilentlyContinue
+    & '$escapedPath'$argStr
+} catch {
+    Write-Host "`n[-] Exele encountered an error: `$_" -ForegroundColor Red
+    if (`$_.InvocationInfo -and `$_.InvocationInfo.PositionMessage) {
+        Write-Host `$_.InvocationInfo.PositionMessage -ForegroundColor Yellow
+    }
+}
+Write-Host ''
+[void](Read-Host 'Press Enter to close this window')
+"@
     } else {
         $scriptUrl = "https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1"
-        $cmd = "irm '$scriptUrl' | Out-File `"$env:TEMP\exele.ps1`" -Encoding UTF8; & `"$env:TEMP\exele.ps1`"$argStr; Read-Host `"`nPress Enter to close`""
+        $bootstrap = @"
+`$env:EXELE_ELEVATED_WRAPPER = '1'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    `$tmpScript = Join-Path `$env:TEMP 'exele_run.ps1'
+    `$wc = New-Object System.Net.WebClient
+    `$wc.Encoding = [System.Text.Encoding]::UTF8
+    `$wc.Headers.Add('Cache-Control', 'no-cache')
+    `$code = `$wc.DownloadString('$scriptUrl?t=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    [System.IO.File]::WriteAllText(`$tmpScript, `$code, (New-Object System.Text.UTF8Encoding(`$false)))
+    & `$tmpScript$argStr
+} catch {
+    Write-Host "`n[-] Exele encountered an error: `$_" -ForegroundColor Red
+    if (`$_.InvocationInfo -and `$_.InvocationInfo.PositionMessage) {
+        Write-Host `$_.InvocationInfo.PositionMessage -ForegroundColor Yellow
     }
-    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$cmd`""
+}
+Write-Host ''
+[void](Read-Host 'Press Enter to close this window')
+"@
+    }
+
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($bootstrap))
+    try {
+        Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $encoded)
+    } catch {
+        Write-Host "[-] Administrator UAC prompt was cancelled or blocked: $_" -ForegroundColor Red
+        [void](Read-Host "Press Enter to close")
+    }
     exit
 }
 
@@ -155,7 +199,7 @@ $SocialPlatforms = @(
 )
 
 function Initialize-StateDir {
-    if (-not (Test-Path $StateDir)) {
+    if (-not (Test-Path -LiteralPath $StateDir)) {
         New-Item -Path $StateDir -ItemType Directory -Force | Out-Null
     }
     try {
@@ -163,8 +207,33 @@ function Initialize-StateDir {
         if ($dirItem) {
             $dirItem.Attributes = $dirItem.Attributes -bor [System.IO.FileAttributes]::Hidden
         }
-        & icacls $StateDir /inheritance:r /grant:r "NT AUTHORITY\SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F" | Out-Null
+        # Lock ACLs to SYSTEM (*S-1-5-18) and Administrators (*S-1-5-32-544) across all Windows locales
+        & icacls $StateDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     } catch {}
+}
+
+function Read-ProtectedTextFile([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+        $fs = $null
+        $sr = $null
+        try {
+            $fs = New-Object System.IO.FileStream(
+                $Path,
+                [System.IO.FileMode]::Open,
+                [System.IO.FileAccess]::Read,
+                ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+            )
+            $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+            return $sr.ReadToEnd()
+        } catch {
+            Start-Sleep -Milliseconds 60
+        } finally {
+            if ($sr) { $sr.Close() }
+            if ($fs) { $fs.Close() }
+        }
+    }
+    return $null
 }
 
 function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly = $false) {
@@ -177,7 +246,32 @@ function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly =
             }
         } catch {}
     }
-    [System.IO.File]::WriteAllText($Path, $Text, $Utf8NoBom)
+
+    $bytes = $Utf8NoBom.GetBytes($Text)
+    $wrote = $false
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+        $fs = $null
+        try {
+            $fs = New-Object System.IO.FileStream(
+                $Path,
+                [System.IO.FileMode]::Create,
+                [System.IO.FileAccess]::Write,
+                [System.IO.FileShare]::Read
+            )
+            $fs.Write($bytes, 0, $bytes.Length)
+            $fs.Flush()
+            $wrote = $true
+            break
+        } catch {
+            Start-Sleep -Milliseconds 80
+        } finally {
+            if ($fs) { $fs.Close() }
+        }
+    }
+    if (-not $wrote) {
+        [System.IO.File]::WriteAllText($Path, $Text, $Utf8NoBom)
+    }
+
     if ($ReadOnly) {
         try {
             $written = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -222,9 +316,10 @@ function Get-BytesSha256Hex([byte[]]$Bytes) {
 
 function Read-MaskedPassword([string]$PromptText) {
     $sec = Read-Host $PromptText -AsSecureString
+    if (-not $sec) { return "" }
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
     try {
-        return [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+        return ([string][Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr))
     } finally {
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
     }
@@ -234,11 +329,14 @@ function Get-Pbkdf2HashHex([string]$Password, [byte[]]$SaltBytes, [int]$Iteratio
     $kdf = $null
     try {
         if ($Algo -eq "SHA256") {
-            $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes(
-                $Password, $SaltBytes, $Iterations, [System.Security.Cryptography.HashAlgorithmName]::SHA256
+            $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::new(
+                $Password,
+                $SaltBytes,
+                $Iterations,
+                [System.Security.Cryptography.HashAlgorithmName]::SHA256
             )
         } else {
-            $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($Password, $SaltBytes, $Iterations)
+            $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::new($Password, $SaltBytes, $Iterations)
         }
         return (Convert-BytesToHex -Bytes ($kdf.GetBytes(32)))
     } finally {
@@ -252,11 +350,13 @@ function Get-EntropySealInfo {
         return @{ Sealed = $false; Fingerprint = ""; RawJson = "" }
     }
     try {
-        $raw = Get-Content -LiteralPath $SealFile -Raw -Encoding UTF8
-        $json = $raw | ConvertFrom-Json
-        if ($json.sealed -eq $true -and -not [string]::IsNullOrWhiteSpace($json.commitment_sha256)) {
-            $fp = $(if ($json.fingerprint) { [string]$json.fingerprint } else { ([string]$json.commitment_sha256).Substring(0, 16) })
-            return @{ Sealed = $true; Fingerprint = $fp; RawJson = $raw }
+        $raw = Read-ProtectedTextFile -Path $SealFile
+        if ($raw) {
+            $json = $raw | ConvertFrom-Json
+            if ($json.sealed -eq $true -and -not [string]::IsNullOrWhiteSpace($json.commitment_sha256)) {
+                $fp = $(if ($json.fingerprint) { [string]$json.fingerprint } else { ([string]$json.commitment_sha256).Substring(0, 16) })
+                return @{ Sealed = $true; Fingerprint = $fp; RawJson = $raw }
+            }
         }
     } catch {}
     return @{ Sealed = $false; Fingerprint = ""; RawJson = "" }
@@ -281,7 +381,7 @@ function Invoke-CryptographicEntropySeal {
     Write-Host "    5. Social Media [1-18] remains adjustable via your separate password."
     Write-Host "==========================================================================" -ForegroundColor Red
 
-    $confirm = (Read-Host "Type SEAL in all caps to forge the permanent lock (or press Enter to cancel)").Trim()
+    $confirm = ([string](Read-Host "Type SEAL in all caps to forge the permanent lock (or press Enter to cancel)")).Trim()
     if ($confirm -cne "SEAL") {
         Write-Host "[*] Entropy Seal cancelled. Adult blocklist remains in unsealed switchable mode." -ForegroundColor Yellow
         return $false
@@ -309,9 +409,8 @@ function Invoke-CryptographicEntropySeal {
         }
         Write-Host ""
     } catch {
-        # Fallback for hosts without raw console key capture (e.g. PowerShell ISE)
         for ($r = 1; $r -le 3; $r++) {
-            $mash = Read-Host "Mash random characters ($r/3) and press Enter"
+            $mash = [string](Read-Host "Mash random characters ($r/3) and press Enter")
             $ticks = [System.Diagnostics.Stopwatch]::GetTimestamp()
             $entropyPool.AddRange([BitConverter]::GetBytes($ticks))
             $entropyPool.AddRange([System.Text.Encoding]::UTF8.GetBytes($mash))
@@ -365,15 +464,18 @@ function Load-AdultState {
     }
     if (Test-Path -LiteralPath $StateFile) {
         try {
-            $json = Get-Content -LiteralPath $StateFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($null -ne $json.adult_enabled) {
-                $state.AdultEnabled = [bool]$json.adult_enabled
-            }
-            if ($json.raw_sha256) {
-                $state.RawSha256 = [string]$json.raw_sha256
-            }
-            if ($json.updating_until_ticks) {
-                $state.UpdatingUntilTicks = [int64]$json.updating_until_ticks
+            $raw = Read-ProtectedTextFile -Path $StateFile
+            if ($raw) {
+                $json = $raw | ConvertFrom-Json
+                if ($null -ne $json.adult_enabled) {
+                    $state.AdultEnabled = [bool]$json.adult_enabled
+                }
+                if ($json.raw_sha256) {
+                    $state.RawSha256 = [string]$json.raw_sha256
+                }
+                if ($json.updating_until_ticks) {
+                    $state.UpdatingUntilTicks = [int64]$json.updating_until_ticks
+                }
             }
         } catch {}
     }
@@ -399,7 +501,9 @@ function Save-AdultState([bool]$AdultEnabled, [string]$RawSha256 = "", [int64]$U
 function Test-HasSocialPassword {
     if (-not (Test-Path -LiteralPath $SocialAuthFile)) { return $false }
     try {
-        $json = Get-Content -LiteralPath $SocialAuthFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $raw = Read-ProtectedTextFile -Path $SocialAuthFile
+        if (-not $raw) { return $false }
+        $json = $raw | ConvertFrom-Json
         return (-not [string]::IsNullOrEmpty($json.hash_hex))
     } catch { return $false }
 }
@@ -451,7 +555,8 @@ function Confirm-SocialPassword {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $cand = Read-MaskedPassword "Enter Social Media Lock Password"
         try {
-            $json = Get-Content -LiteralPath $SocialAuthFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $raw = Read-ProtectedTextFile -Path $SocialAuthFile
+            $json = $raw | ConvertFrom-Json
             $salt = Convert-HexToBytes -Hex $json.salt_hex
             $algo = $(if ($json.algo) { [string]$json.algo } else { "SHA256" })
             $iters = [int]$json.iterations
@@ -474,17 +579,20 @@ function Confirm-SocialPassword {
 function Load-SocialConfig {
     if (Test-Path -LiteralPath $SocialConfigFile) {
         try {
-            $cfg = Get-Content -LiteralPath $SocialConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            $allowed = @()
-            if ($cfg.allowed_nums) {
-                foreach ($n in $cfg.allowed_nums) {
-                    $ni = [int]$n
-                    if ($ni -ge 1 -and $ni -le 18) { $allowed += $ni }
+            $raw = Read-ProtectedTextFile -Path $SocialConfigFile
+            if ($raw) {
+                $cfg = $raw | ConvertFrom-Json
+                $allowed = @()
+                if ($cfg.allowed_nums) {
+                    foreach ($n in $cfg.allowed_nums) {
+                        $ni = [int]$n
+                        if ($ni -ge 1 -and $ni -le 18) { $allowed += $ni }
+                    }
                 }
-            }
-            return @{
-                Enabled     = [bool]$cfg.enabled
-                AllowedNums = @($allowed | Select-Object -Unique | Sort-Object)
+                return @{
+                    Enabled     = [bool]$cfg.enabled
+                    AllowedNums = @($allowed | Select-Object -Unique | Sort-Object)
+                }
             }
         } catch {}
     }
@@ -546,7 +654,7 @@ function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
         Write-Host "  * Press [Enter] to save and apply the view shown above"
         Write-Host "==========================================================================" -ForegroundColor Cyan
 
-        $inp = (Read-Host "Selection").Trim()
+        $inp = ([string](Read-Host "Selection")).Trim()
         if ([string]::IsNullOrEmpty($inp)) {
             if ($allowedSet.Count -eq 18) {
                 return @{ Enabled = $false; AllowedNums = @(1..18) }
@@ -635,16 +743,22 @@ function Clean-Domain([string]$RawLine, [bool]$EnforceWhitelist = $true) {
 }
 
 function Fetch-UrlText([string]$Url, [bool]$Silent = $false) {
+    $wc = $null
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
-        $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.0")
-        return $wc.DownloadString($Url)
+        $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.1")
+        $wc.Headers.Add("Cache-Control", "no-cache")
+        $sep = $(if ($Url.Contains("?")) { "&" } else { "?" })
+        $bustUrl = "$Url$($sep)t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
+        return $wc.DownloadString($bustUrl)
     } catch {
         if (-not $Silent) {
             Write-Host "[-] Could not fetch $Url : $_" -ForegroundColor Yellow
         }
         return $null
+    } finally {
+        if ($wc) { $wc.Dispose() }
     }
 }
 
@@ -695,7 +809,7 @@ function Build-AdultHostSetFromSnapshot {
     }
     if (-not (Test-Path -LiteralPath $LockedRawFile)) { return $hostSet }
 
-    $rawText = Get-Content -LiteralPath $LockedRawFile -Raw -Encoding UTF8
+    $rawText = Read-ProtectedTextFile -Path $LockedRawFile
     if ([string]::IsNullOrWhiteSpace($rawText)) { return $hostSet }
 
     foreach ($line in $rawText.Split([char[]]@("`r", "`n"), [System.StringSplitOptions]::RemoveEmptyEntries)) {
@@ -723,7 +837,7 @@ function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
     }
 
     if (Test-Path -LiteralPath $LockedSocialFile) {
-        $socialText = Get-Content -LiteralPath $LockedSocialFile -Raw -Encoding UTF8
+        $socialText = Read-ProtectedTextFile -Path $LockedSocialFile
         if ($socialText) {
             $currentSection = ""
             foreach ($sLine in $socialText.Split([char[]]@("`r", "`n"), [System.StringSplitOptions]::RemoveEmptyEntries)) {
@@ -733,9 +847,9 @@ function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
                 } else {
                     $dom = Clean-Domain -RawLine $trimmed -EnforceWhitelist $false
                     if ($dom) {
-                        $pid = Classify-SocialDomain -Domain $dom -SectionHeader $currentSection
-                        if ($grouped.ContainsKey($pid)) {
-                            [void]$grouped[$pid].Add($dom)
+                        $platId = Classify-SocialDomain -Domain $dom -SectionHeader $currentSection
+                        if ($grouped.ContainsKey($platId)) {
+                            [void]$grouped[$platId].Add($dom)
                         }
                     }
                 }
@@ -844,15 +958,17 @@ function Read-HostsFileSafely {
     if (-not (Test-Path -LiteralPath $targetHosts)) {
         return "# Windows Hosts File`r`n127.0.0.1 localhost`r`n::1 localhost`r`n"
     }
+    $fs = $null
+    $sr = $null
     try {
         $fs = New-Object System.IO.FileStream($targetHosts, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
         $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
-        $txt = $sr.ReadToEnd()
-        $sr.Close()
-        $fs.Close()
-        return $txt
+        return $sr.ReadToEnd()
     } catch {
         return "# Windows Hosts File`r`n127.0.0.1 localhost`r`n::1 localhost`r`n"
+    } finally {
+        if ($sr) { $sr.Close() }
+        if ($fs) { $fs.Close() }
     }
 }
 
@@ -869,6 +985,7 @@ function Write-HostsFileSafely([string]$Content, [bool]$Silent = $false) {
         } catch {}
     }
 
+    $fs = $null
     try {
         $bytes = $Utf8NoBom.GetBytes($Content)
         $fs = New-Object System.IO.FileStream($HostsPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Write, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
@@ -876,16 +993,18 @@ function Write-HostsFileSafely([string]$Content, [bool]$Silent = $false) {
         $fs.Write($bytes, 0, $bytes.Length)
         $fs.Flush()
         $fs.Close()
+        $fs = $null
         Set-ItemProperty -Path $TcpParamsReg -Name "DataBasePath" -Value "%SystemRoot%\System32\drivers\etc" -Type ExpandString -Force -ErrorAction SilentlyContinue
         ipconfig /flushdns | Out-Null
         return
     } catch {
+        if ($fs) { $fs.Close(); $fs = $null }
         if (-not $Silent) {
             Write-Host "[*] Breaking active Windows DNS lock via Registry DataBasePath redirect..." -ForegroundColor Yellow
         }
     }
 
-    if (-not (Test-Path $AltEtcDir)) {
+    if (-not (Test-Path -LiteralPath $AltEtcDir)) {
         New-Item -Path $AltEtcDir -ItemType Directory -Force | Out-Null
     }
     foreach ($sysFile in @("protocol", "services", "networks", "lmhosts.sam")) {
@@ -911,8 +1030,17 @@ function Write-HostsFileSafely([string]$Content, [bool]$Silent = $false) {
 
 function Repair-And-Optimize-WindowsDns {
     try {
-        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters" -Name "MaxCacheTtl" -Value 86400 -Type DWord -Force -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters" -Name "MaxNegativeCacheTtl" -Value 5 -Type DWord -Force -ErrorAction SilentlyContinue
+        $dnsCacheSvc = "HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache"
+        if (Test-Path $dnsCacheSvc) {
+            Set-ItemProperty -Path $dnsCacheSvc -Name "Start" -Value 2 -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+        $winDnsParams = "HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters"
+        if (-not (Test-Path $winDnsParams)) {
+            New-Item -Path $winDnsParams -Force | Out-Null
+        }
+        Set-ItemProperty -Path $winDnsParams -Name "EnableAutoDoh" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $winDnsParams -Name "MaxCacheTtl" -Value 86400 -Type DWord -Force -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $winDnsParams -Name "MaxNegativeCacheTtl" -Value 5 -Type DWord -Force -ErrorAction SilentlyContinue
     } catch {}
 }
 
@@ -923,12 +1051,14 @@ function Enforce-BrowserDohLockdown([bool]$Silent = $false) {
     $chromiumPolPaths = @(
         "HKLM:\SOFTWARE\Policies\Google\Chrome",
         "HKLM:\SOFTWARE\Policies\BraveSoftware\Brave",
-        "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+        "HKLM:\SOFTWARE\Policies\Microsoft\Edge",
+        "HKLM:\SOFTWARE\Policies\Chromium"
     )
     foreach ($regPath in $chromiumPolPaths) {
         try {
             if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
             Set-ItemProperty -Path $regPath -Name "DnsOverHttpsMode" -Value "off" -Type String -Force
+            Remove-ItemProperty -Path $regPath -Name "BuiltInDnsClientEnabled" -ErrorAction SilentlyContinue
         } catch {}
     }
     try {
@@ -943,7 +1073,7 @@ function Apply-AuthorizedHostsState([bool]$AdultEnabled, [hashtable]$SocialCfg, 
     $seal = Get-EntropySealInfo
     if ($seal.Sealed) { $AdultEnabled = $true }
 
-    $rawSha = $(if (Test-Path -LiteralPath $LockedRawFile) { Get-StringSha256Hex -Text (Get-Content -LiteralPath $LockedRawFile -Raw -Encoding UTF8) } else { "" })
+    $rawSha = $(if (Test-Path -LiteralPath $LockedRawFile) { Get-StringSha256Hex -Text (Read-ProtectedTextFile -Path $LockedRawFile) } else { "" })
     Save-AdultState -AdultEnabled $AdultEnabled -RawSha256 $rawSha -UpdatingUntilTicks ([DateTime]::UtcNow.AddSeconds(12).Ticks)
 
     try {
@@ -981,19 +1111,24 @@ function Apply-AuthorizedHostsState([bool]$AdultEnabled, [hashtable]$SocialCfg, 
 # --- Real-Time Self-Healing Watcher Daemon (-Watcher Mode) ---
 function Start-HostsWatcherDaemon {
     $createdNew = $false
-    $mutex = New-Object System.Threading.Mutex($true, $WatcherMutexName, [ref]$createdNew)
+    $mutex = $null
+    try {
+        $mutex = New-Object System.Threading.Mutex($true, $WatcherMutexName, [ref]$createdNew)
+    } catch {
+        # Another SYSTEM instance already holds the watcher mutex
+        return
+    }
     if (-not $createdNew) {
-        # Watcher is already actively running in the background
         $mutex.Dispose()
         return
     }
 
+    $fsw = $null
     try {
         Initialize-StateDir
         $sealLatch = $false
         $sealBackupJson = ""
 
-        # Cached memory state reloaded only when C:\ProgramData\Exele config files change
         $cachedConfigStamp = ""
         $adultEnabled = $true
         $socialCfg = @{ Enabled = $true; AllowedNums = @() }
@@ -1012,7 +1147,6 @@ function Start-HostsWatcherDaemon {
 
         while ($true) {
             try {
-                # 1. Enforce Permanent Entropy Seal Latch (self-heals entropy_seal.json if deleted while running)
                 $diskSeal = Get-EntropySealInfo
                 if ($diskSeal.Sealed) {
                     $sealLatch = $true
@@ -1021,14 +1155,12 @@ function Start-HostsWatcherDaemon {
                     Write-ProtectedTextFile -Path $SealFile -Text $sealBackupJson -ReadOnly $true
                 }
 
-                # 2. Skip inspection briefly if authorized exele.ps1 write is in progress
                 $st = Load-AdultState
                 if ($st.UpdatingUntilTicks -gt [DateTime]::UtcNow.Ticks) {
                     Start-Sleep -Milliseconds 400
                     continue
                 }
 
-                # 3. Restore locked raw_domains.txt from RAM or GitHub if tampered/deleted while Adult is ON
                 $effectiveAdult = $(if ($sealLatch) { $true } else { $st.AdultEnabled })
                 if ($effectiveAdult -and -not (Test-Path -LiteralPath $LockedRawFile)) {
                     if (-not [string]::IsNullOrEmpty($rawBackupText)) {
@@ -1038,7 +1170,6 @@ function Start-HostsWatcherDaemon {
                     }
                 }
 
-                # 4. Reload expected blocks into RAM only if state/raw/social config files changed
                 $stampParts = @($sealLatch.ToString(), $effectiveAdult.ToString())
                 foreach ($cf in @($LockedRawFile, $LockedSocialFile, $SocialConfigFile, $StateFile)) {
                     if (Test-Path -LiteralPath $cf) {
@@ -1059,7 +1190,7 @@ function Start-HostsWatcherDaemon {
 
                     if ($adultEnabled) {
                         if (Test-Path -LiteralPath $LockedRawFile) {
-                            $rawBackupText = Get-Content -LiteralPath $LockedRawFile -Raw -Encoding UTF8
+                            $rawBackupText = Read-ProtectedTextFile -Path $LockedRawFile
                         }
                         $adultSet = Build-AdultHostSetFromSnapshot
                         $expectedAdultBlock = Format-HostsMarkerBlock -HostSet $adultSet -StartM $StartMarker -EndM $EndMarker
@@ -1086,7 +1217,6 @@ function Start-HostsWatcherDaemon {
                     [System.GC]::Collect()
                 }
 
-                # 5. Verify C:\Windows\System32\drivers\etc\hosts & Registry DataBasePath integrity
                 if ($adultEnabled -or $socialCfg.Enabled) {
                     $needsHeal = $false
 
@@ -1120,7 +1250,6 @@ function Start-HostsWatcherDaemon {
                     }
 
                     if ($needsHeal) {
-                        # Re-check updating lock once more before overwriting
                         $recheck = Load-AdultState
                         if ($recheck.UpdatingUntilTicks -le [DateTime]::UtcNow.Ticks) {
                             $baseHosts = $(if (Test-Path -LiteralPath $HostsPath) { Read-HostsFileSafely } else { "# Windows Hosts File`r`n127.0.0.1 localhost`r`n::1 localhost`r`n" })
@@ -1142,7 +1271,6 @@ function Start-HostsWatcherDaemon {
                     }
                 }
 
-                # Sleep at 0% CPU on Windows kernel file notification (or wake every 4s for Registry/State checks)
                 [void]$fsw.WaitForChanged([System.IO.WatcherChangeTypes]::All, 4000)
             } catch {
                 Start-Sleep -Seconds 2
@@ -1150,8 +1278,10 @@ function Start-HostsWatcherDaemon {
         }
     } finally {
         if ($fsw) { $fsw.Dispose() }
-        $mutex.ReleaseMutex()
-        $mutex.Dispose()
+        if ($mutex) {
+            try { $mutex.ReleaseMutex() } catch {}
+            $mutex.Dispose()
+        }
     }
 }
 
@@ -1174,7 +1304,10 @@ function Install-BackgroundServices([bool]$Silent = $false) {
     try {
         if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
             if ($PSCommandPath -ne $LocalScript) {
-                Write-ProtectedTextFile -Path $LocalScript -Text (Get-Content -LiteralPath $PSCommandPath -Raw -Encoding UTF8) -ReadOnly $true
+                $srcTxt = Read-ProtectedTextFile -Path $PSCommandPath
+                if ($srcTxt) {
+                    Write-ProtectedTextFile -Path $LocalScript -Text $srcTxt -ReadOnly $true
+                }
             }
         } else {
             $selfTxt = Fetch-UrlText -Url $ScriptSelfUrl -Silent $true
@@ -1198,8 +1331,8 @@ function Install-BackgroundServices([bool]$Silent = $false) {
         # 2. Exele-Watcher (Continuous Real-Time Self-Healing Daemon + 5-Min Watchdog Respawn)
         $watchAction   = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$LocalScript`" -Watcher"
         $trigBootWatch = New-ScheduledTaskTrigger -AtStartup
-        $trigWatchdog  = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
-        $watchSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+        $trigWatchdog  = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 365)
+        $watchSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         Register-ScheduledTask -TaskName $WatcherTaskName -Action $watchAction -Trigger @($trigBootWatch, $trigWatchdog) -Principal $principal -Settings $watchSettings -Force | Out-Null
 
         Start-ScheduledTask -TaskName $WatcherTaskName -ErrorAction SilentlyContinue
@@ -1222,148 +1355,164 @@ if ($Watcher) {
     exit 0
 }
 
-Initialize-StateDir
-Repair-And-Optimize-WindowsDns
+try {
+    Initialize-StateDir
+    Repair-And-Optimize-WindowsDns
 
-$adultState = Load-AdultState
-$sealInfo   = Get-EntropySealInfo
-$socialCfg  = Load-SocialConfig
+    $adultState = Load-AdultState
+    $sealInfo   = Get-EntropySealInfo
+    $socialCfg  = Load-SocialConfig
 
-if ($NonInteractive) {
-    Sync-LockedDomainSnapshots -Silent $true
-    [void](Apply-AuthorizedHostsState -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -Silent $true)
-    Enforce-BrowserDohLockdown -Silent $true
-    Install-BackgroundServices -Silent $true
-    exit 0
-}
-
-if ($DisableAdult) {
-    if ($sealInfo.Sealed) {
-        Write-Host "[-] Permanent Cryptographic Entropy Seal ($($sealInfo.Fingerprint)) is active. Adult blocking cannot be turned off." -ForegroundColor Red
-        exit 1
+    if ($NonInteractive) {
+        Sync-LockedDomainSnapshots -Silent $true
+        [void](Apply-AuthorizedHostsState -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -Silent $true)
+        Enforce-BrowserDohLockdown -Silent $true
+        Install-BackgroundServices -Silent $true
+        exit 0
     }
-    $adultState.AdultEnabled = $false
-    Write-Host "[*] Unsealed Adult Content switch flipped to OFF." -ForegroundColor Yellow
-} elseif ($EnableAdult) {
-    $adultState.AdultEnabled = $true
-    Write-Host "[*] Adult Content switch flipped to ON." -ForegroundColor Green
-}
 
-if ($SealAdult) {
-    if (Invoke-CryptographicEntropySeal) {
-        $sealInfo = Get-EntropySealInfo
-        $adultState.AdultEnabled = $true
-    }
-}
-
-if ($AdultOnly -or $RemoveSocial -or $Mode -eq 3) {
-    if (-not (Confirm-SocialPassword)) {
-        Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
-        exit 1
-    }
-    $socialCfg = @{ Enabled = $false; AllowedNums = @(1..18) }
-    Save-SocialConfig -Enabled $false -AllowedNums @(1..18)
-} elseif ($WithSocial -or $AllowSocial -or $Mode -eq 2) {
-    if (-not (Confirm-SocialPassword)) {
-        Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
-        exit 1
-    }
-    $parsedAllow = $(if ($AllowSocial) { Parse-AllowedNumbersString -RawText $AllowSocial } else { @() })
-    $socialCfg = @{ Enabled = $true; AllowedNums = $parsedAllow }
-    Save-SocialConfig -Enabled $true -AllowedNums $parsedAllow
-} elseif ($Mode -eq 1 -or $SealAdult -or $DisableAdult -or $EnableAdult) {
-    if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
-        Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
-    }
-} else {
-    while ($true) {
-        $sealInfo   = Get-EntropySealInfo
-        $adultBadge = $(if ($adultState.AdultEnabled) { "ACTIVE (Verified raw_domains.txt)" } else { "OFF (Unsealed Switch)" })
-        $sealBadge  = $(if ($sealInfo.Sealed) { "PERMANENTLY SEALED ($($sealInfo.Fingerprint))" } else { "UNSEALED (Switchable)" })
-        $watchBadge = $(if (Test-IsWatcherRunning) { "RUNNING (Exele-Watcher)" } else { "READY TO START" })
-        $blockedNow = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
-        $pwdBadge   = $(if (Test-HasSocialPassword) { "PASSWORD LOCKED" } else { "SET PASSWORD ON FIRST EDIT" })
-
-        Write-Host "`n==========================================================================" -ForegroundColor Cyan
-        Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9)" -ForegroundColor White
-        Write-Host "  Adult Content Blocklist : $adultBadge" -ForegroundColor $(if ($adultState.AdultEnabled) { "Green" } else { "Yellow" })
-        Write-Host "  Adult Cryptographic Seal: $sealBadge" -ForegroundColor $(if ($sealInfo.Sealed) { "Cyan" } else { "Yellow" })
-        Write-Host "  Hosts Self-Healing Watch: $watchBadge" -ForegroundColor Green
-        Write-Host "  Social Media (1-18)     : $blockedNow / 18 Blocked [$pwdBadge]" -ForegroundColor Yellow
-        Write-Host "==========================================================================" -ForegroundColor Cyan
-        Write-Host "  [1] Sync Latest Blocklists from GitHub & Apply Now (Default)"
-        Write-Host "  [2] Configure Social Media & Video Atomization [1-18] (Password Locked)"
-        Write-Host "  [3] Turn OFF All Social Media Blocking — Adult-Only (Password Locked)"
+    if ($DisableAdult) {
         if ($sealInfo.Sealed) {
-            Write-Host "  [4] Adult On/Off Switch [LOCKED PERMANENTLY BY ENTROPY SEAL]" -ForegroundColor DarkGray
-            Write-Host "  [5] Cryptographic Entropy Seal [ALREADY FORGED]" -ForegroundColor DarkGray
-        } else {
-            $nextToggle = $(if ($adultState.AdultEnabled) { "Turn OFF" } else { "Turn ON" })
-            Write-Host "  [4] Flip Unsealed Adult Blocklist Switch ($nextToggle)"
-            Write-Host "  [5] Forge Permanent Cryptographic Entropy Seal (Irreversible Adult Lock)"
+            Write-Host "[-] Permanent Cryptographic Entropy Seal ($($sealInfo.Fingerprint)) is active. Adult blocking cannot be turned off." -ForegroundColor Red
+            return
         }
-        Write-Host "==========================================================================" -ForegroundColor Cyan
+        $adultState.AdultEnabled = $false
+        Write-Host "[*] Unsealed Adult Content switch flipped to OFF." -ForegroundColor Yellow
+    } elseif ($EnableAdult) {
+        $adultState.AdultEnabled = $true
+        Write-Host "[*] Adult Content switch flipped to ON." -ForegroundColor Green
+    }
 
-        $choice = (Read-Host "Select an option [1-5] (Press Enter for [1])").Trim()
-        if ([string]::IsNullOrEmpty($choice) -or $choice -eq "1") {
-            if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
-                Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
-            }
-            break
-        } elseif ($choice -eq "2") {
-            if (Confirm-SocialPassword) {
-                if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
-                    $socialCfg = @{ Enabled = $true; AllowedNums = @() }
-                }
-                $socialCfg = Show-AtomicSocialMenu -CurrentCfg $socialCfg
-                Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
-                break
-            }
-        } elseif ($choice -eq "3") {
-            if (Confirm-SocialPassword) {
-                $socialCfg = @{ Enabled = $false; AllowedNums = @(1..18) }
-                Save-SocialConfig -Enabled $false -AllowedNums @(1..18)
-                break
-            }
-        } elseif ($choice -eq "4") {
+    if ($SealAdult) {
+        if (Invoke-CryptographicEntropySeal) {
+            $sealInfo = Get-EntropySealInfo
+            $adultState.AdultEnabled = $true
+        }
+    }
+
+    if ($AdultOnly -or $RemoveSocial -or $Mode -eq 3) {
+        if (-not (Confirm-SocialPassword)) {
+            Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
+            return
+        }
+        $socialCfg = @{ Enabled = $false; AllowedNums = @(1..18) }
+        Save-SocialConfig -Enabled $false -AllowedNums @(1..18)
+    } elseif ($WithSocial -or $AllowSocial -or $Mode -eq 2) {
+        if (-not (Confirm-SocialPassword)) {
+            Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
+            return
+        }
+        $parsedAllow = $(if ($AllowSocial) { Parse-AllowedNumbersString -RawText $AllowSocial } else { @() })
+        $socialCfg = @{ Enabled = $true; AllowedNums = $parsedAllow }
+        Save-SocialConfig -Enabled $true -AllowedNums $parsedAllow
+    } elseif ($Mode -eq 1 -or $SealAdult -or $DisableAdult -or $EnableAdult) {
+        if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
+            Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
+        }
+    } else {
+        while ($true) {
+            $sealInfo   = Get-EntropySealInfo
+            $adultBadge = $(if ($adultState.AdultEnabled) { "ACTIVE (Verified raw_domains.txt)" } else { "OFF (Unsealed Switch)" })
+            $sealBadge  = $(if ($sealInfo.Sealed) { "PERMANENTLY SEALED ($($sealInfo.Fingerprint))" } else { "UNSEALED (Switchable)" })
+            $watchBadge = $(if (Test-IsWatcherRunning) { "RUNNING (Exele-Watcher)" } else { "READY TO START" })
+            $blockedNow = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
+            $pwdBadge   = $(if (Test-HasSocialPassword) { "PASSWORD LOCKED" } else { "SET PASSWORD ON FIRST EDIT" })
+
+            Write-Host "`n==========================================================================" -ForegroundColor Cyan
+            Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9.1)" -ForegroundColor White
+            Write-Host "  Adult Content Blocklist : $adultBadge" -ForegroundColor $(if ($adultState.AdultEnabled) { "Green" } else { "Yellow" })
+            Write-Host "  Adult Cryptographic Seal: $sealBadge" -ForegroundColor $(if ($sealInfo.Sealed) { "Cyan" } else { "Yellow" })
+            Write-Host "  Hosts Self-Healing Watch: $watchBadge" -ForegroundColor Green
+            Write-Host "  Social Media (1-18)     : $blockedNow / 18 Blocked [$pwdBadge]" -ForegroundColor Yellow
+            Write-Host "==========================================================================" -ForegroundColor Cyan
+            Write-Host "  [1] Sync Latest Blocklists from GitHub & Apply Now (Default)"
+            Write-Host "  [2] Configure Social Media & Video Atomization [1-18] (Password Locked)"
+            Write-Host "  [3] Turn OFF All Social Media Blocking — Adult-Only (Password Locked)"
             if ($sealInfo.Sealed) {
-                Write-Host "[-] Permanent Cryptographic Entropy Seal is active. Adult blocking cannot be disabled." -ForegroundColor Red
+                Write-Host "  [4] Adult On/Off Switch [LOCKED PERMANENTLY BY ENTROPY SEAL]" -ForegroundColor DarkGray
+                Write-Host "  [5] Cryptographic Entropy Seal [ALREADY FORGED]" -ForegroundColor DarkGray
             } else {
-                $adultState.AdultEnabled = (-not $adultState.AdultEnabled)
-                $statusWord = $(if ($adultState.AdultEnabled) { "ON" } else { "OFF" })
-                Write-Host "[+] Adult Content switch set to $statusWord." -ForegroundColor Green
-                break
+                $nextToggle = $(if ($adultState.AdultEnabled) { "Turn OFF" } else { "Turn ON" })
+                Write-Host "  [4] Flip Unsealed Adult Blocklist Switch ($nextToggle)"
+                Write-Host "  [5] Forge Permanent Cryptographic Entropy Seal (Irreversible Adult Lock)"
             }
-        } elseif ($choice -eq "5") {
-            if (Invoke-CryptographicEntropySeal) {
-                $adultState.AdultEnabled = $true
+            Write-Host "==========================================================================" -ForegroundColor Cyan
+
+            $choice = ([string](Read-Host "Select an option [1-5] (Press Enter for [1])")).Trim()
+            if ([string]::IsNullOrEmpty($choice) -or $choice -eq "1") {
+                if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
+                    Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
+                }
                 break
+            } elseif ($choice -eq "2") {
+                if (Confirm-SocialPassword) {
+                    if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
+                        $socialCfg = @{ Enabled = $true; AllowedNums = @() }
+                    }
+                    $socialCfg = Show-AtomicSocialMenu -CurrentCfg $socialCfg
+                    Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
+                    break
+                }
+            } elseif ($choice -eq "3") {
+                if (Confirm-SocialPassword) {
+                    $socialCfg = @{ Enabled = $false; AllowedNums = @(1..18) }
+                    Save-SocialConfig -Enabled $false -AllowedNums @(1..18)
+                    break
+                }
+            } elseif ($choice -eq "4") {
+                if ($sealInfo.Sealed) {
+                    Write-Host "[-] Permanent Cryptographic Entropy Seal is active. Adult blocking cannot be disabled." -ForegroundColor Red
+                } else {
+                    $adultState.AdultEnabled = (-not $adultState.AdultEnabled)
+                    $statusWord = $(if ($adultState.AdultEnabled) { "ON" } else { "OFF" })
+                    Write-Host "[+] Adult Content switch set to $statusWord." -ForegroundColor Green
+                    break
+                }
+            } elseif ($choice -eq "5") {
+                if (Invoke-CryptographicEntropySeal) {
+                    $adultState.AdultEnabled = $true
+                    break
+                }
             }
         }
     }
+
+    Write-Host "[*] Syncing verified domain snapshots from GitHub into locked C:\ProgramData\Exele..." -ForegroundColor Cyan
+    Sync-LockedDomainSnapshots -Silent $false
+    if (-not (Test-Path -LiteralPath $LockedRawFile)) {
+        Write-Host "[-] Could not reach GitHub and no local raw_domains.txt snapshot exists yet. Check internet connection." -ForegroundColor Red
+        return
+    }
+
+    Write-Host "[*] Applying authorized blocklists to Windows hosts file..." -ForegroundColor Cyan
+    $counts = Apply-AuthorizedHostsState -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -Silent $false
+    Enforce-BrowserDohLockdown -Silent $false
+    Install-BackgroundServices -Silent $false
+
+    $sealFinal = Get-EntropySealInfo
+    $blockedCategories = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
+
+    Write-Host "`n[+] Exele Windows v9.1 Setup Complete!" -ForegroundColor Green
+    if ($adultState.AdultEnabled) {
+        Write-Host "    Adult Content : $($counts.AdultCount.ToString('N0')) verified hostnames BLOCKED" -ForegroundColor Green
+    } else {
+        Write-Host "    Adult Content : OFF (Unsealed Switch)" -ForegroundColor Yellow
+    }
+    Write-Host "    Entropy Seal  : $(if ($sealFinal.Sealed) { "SEALED ($($sealFinal.Fingerprint))" } else { 'Unsealed (Switchable)' })" -ForegroundColor Cyan
+    Write-Host "    Hosts Watcher : ACTIVE ($WatcherTaskName real-time self-healing daemon)" -ForegroundColor Green
+    Write-Host "    Social Media  : $blockedCategories / 18 categories BLOCKED ($($counts.SocialCount.ToString('N0')) social hostnames)" -ForegroundColor Green
+} catch {
+    if (-not $NonInteractive -and -not $Watcher) {
+        Write-Host "`n[-] Exele encountered an unexpected error: $_" -ForegroundColor Red
+        if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
+            Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor Yellow
+        }
+    } else {
+        throw
+    }
+} finally {
+    if (-not $NonInteractive -and -not $Watcher -and -not $env:EXELE_ELEVATED_WRAPPER) {
+        Write-Host ""
+        [void](Read-Host "Press Enter to close")
+    }
 }
-
-Write-Host "[*] Syncing verified domain snapshots from GitHub into locked C:\ProgramData\Exele..." -ForegroundColor Cyan
-Sync-LockedDomainSnapshots -Silent $false
-if (-not (Test-Path -LiteralPath $LockedRawFile)) {
-    Write-Host "[-] Could not reach GitHub and no local raw_domains.txt snapshot exists yet. Check internet connection." -ForegroundColor Red
-    exit 1
-}
-
-Write-Host "[*] Applying authorized blocklists to Windows hosts file..." -ForegroundColor Cyan
-$counts = Apply-AuthorizedHostsState -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -Silent $false
-Enforce-BrowserDohLockdown -Silent $false
-Install-BackgroundServices -Silent $false
-
-$sealFinal = Get-EntropySealInfo
-$blockedCategories = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
-
-Write-Host "`n[+] Exele Windows v9 Setup Complete!" -ForegroundColor Green
-if ($adultState.AdultEnabled) {
-    Write-Host "    Adult Content : $($counts.AdultCount.ToString('N0')) verified hostnames BLOCKED" -ForegroundColor Green
-} else {
-    Write-Host "    Adult Content : OFF (Unsealed Switch)" -ForegroundColor Yellow
-}
-Write-Host "    Entropy Seal  : $(if ($sealFinal.Sealed) { "SEALED ($($sealFinal.Fingerprint))" } else { 'Unsealed (Switchable)' })" -ForegroundColor Cyan
-Write-Host "    Hosts Watcher : ACTIVE ($WatcherTaskName real-time self-healing daemon)" -ForegroundColor Green
-Write-Host "    Social Media  : $blockedCategories / 18 categories BLOCKED ($($counts.SocialCount.ToString('N0')) social hostnames)" -ForegroundColor Green
