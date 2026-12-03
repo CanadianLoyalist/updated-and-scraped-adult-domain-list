@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Exele Standalone Windows Client (v9.1 - Self-Healing Hosts Watcher, Entropy Seal & 1-18 Social Locker)
+    Exele Standalone Windows Client (v9.2 - Self-Healing Hosts Watcher, Entropy Seal & 1-18 Social Locker)
     Repository: https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list
 #>
 param(
@@ -207,7 +207,6 @@ function Initialize-StateDir {
         if ($dirItem) {
             $dirItem.Attributes = $dirItem.Attributes -bor [System.IO.FileAttributes]::Hidden
         }
-        # Lock ACLs to SYSTEM (*S-1-5-18) and Administrators (*S-1-5-32-544) across all Windows locales
         & icacls $StateDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     } catch {}
 }
@@ -286,11 +285,13 @@ function Convert-BytesToHex([byte[]]$Bytes) {
 
 function Convert-HexToBytes([string]$Hex) {
     $clean = $Hex.Trim()
-    $out = New-Object byte[] ($clean.Length / 2)
+    $len = [int]($clean.Length / 2)
+    $out = New-Object byte[] $len
     for ($i = 0; $i -lt $clean.Length; $i += 2) {
-        $out[$i / 2] = [Convert]::ToByte($clean.Substring($i, 2), 16)
+        $idx = [int]($i / 2)
+        $out[$idx] = [Convert]::ToByte($clean.Substring($i, 2), 16)
     }
-    return $out
+    return ,$out
 }
 
 function Get-StringSha256Hex([string]$Text) {
@@ -319,7 +320,9 @@ function Read-MaskedPassword([string]$PromptText) {
     if (-not $sec) { return "" }
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
     try {
-        return ([string][Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr))
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+        if ($null -eq $plain) { return "" }
+        return [string]$plain
     } finally {
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
     }
@@ -329,14 +332,14 @@ function Get-Pbkdf2HashHex([string]$Password, [byte[]]$SaltBytes, [int]$Iteratio
     $kdf = $null
     try {
         if ($Algo -eq "SHA256") {
-            $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::new(
+            $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes(
                 $Password,
                 $SaltBytes,
                 $Iterations,
                 [System.Security.Cryptography.HashAlgorithmName]::SHA256
             )
         } else {
-            $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::new($Password, $SaltBytes, $Iterations)
+            $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($Password, $SaltBytes, $Iterations)
         }
         return (Convert-BytesToHex -Bytes ($kdf.GetBytes(32)))
     } finally {
@@ -554,23 +557,25 @@ function Confirm-SocialPassword {
     }
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $cand = Read-MaskedPassword "Enter Social Media Lock Password"
-        try {
-            $raw = Read-ProtectedTextFile -Path $SocialAuthFile
-            $json = $raw | ConvertFrom-Json
-            $salt = Convert-HexToBytes -Hex $json.salt_hex
-            $algo = $(if ($json.algo) { [string]$json.algo } else { "SHA256" })
-            $iters = [int]$json.iterations
-            $expected = ([string]$json.hash_hex).ToLowerInvariant()
-            $actual = Get-Pbkdf2HashHex -Password $cand -SaltBytes $salt -Iterations $iters -Algo $algo
+        if (-not [string]::IsNullOrEmpty($cand)) {
+            try {
+                $raw = Read-ProtectedTextFile -Path $SocialAuthFile
+                $json = $raw | ConvertFrom-Json
+                $salt = Convert-HexToBytes -Hex $json.salt_hex
+                $algo = $(if ($json.algo) { [string]$json.algo } else { "SHA256" })
+                $iters = [int]$json.iterations
+                $expected = ([string]$json.hash_hex).ToLowerInvariant()
+                $actual = Get-Pbkdf2HashHex -Password $cand -SaltBytes $salt -Iterations $iters -Algo $algo
 
-            if ($actual.Length -eq $expected.Length) {
-                $diff = 0
-                for ($i = 0; $i -lt $actual.Length; $i++) {
-                    $diff = $diff -bor ([int][char]$actual[$i] -bxor [int][char]$expected[$i])
+                if ($actual.Length -eq $expected.Length) {
+                    $diff = 0
+                    for ($i = 0; $i -lt $actual.Length; $i++) {
+                        $diff = $diff -bor ([int][char]$actual[$i] -bxor [int][char]$expected[$i])
+                    }
+                    if ($diff -eq 0) { return $true }
                 }
-                if ($diff -eq 0) { return $true }
-            }
-        } catch {}
+            } catch {}
+        }
         Write-Host "[-] Incorrect password ($attempt/3)." -ForegroundColor Red
     }
     return $false
@@ -583,8 +588,8 @@ function Load-SocialConfig {
             if ($raw) {
                 $cfg = $raw | ConvertFrom-Json
                 $allowed = @()
-                if ($cfg.allowed_nums) {
-                    foreach ($n in $cfg.allowed_nums) {
+                if ($null -ne $cfg.allowed_nums) {
+                    foreach ($n in @($cfg.allowed_nums)) {
                         $ni = [int]$n
                         if ($ni -ge 1 -and $ni -le 18) { $allowed += $ni }
                     }
@@ -599,8 +604,11 @@ function Load-SocialConfig {
     return @{ Enabled = $true; AllowedNums = @() }
 }
 
-function Save-SocialConfig([bool]$Enabled, [int[]]$AllowedNums) {
-    $cleanAllowed = @($AllowedNums | Where-Object { $_ -ge 1 -and $_ -le 18 } | Select-Object -Unique | Sort-Object)
+function Save-SocialConfig([bool]$Enabled, [int[]]$AllowedNums = @()) {
+    $cleanAllowed = @()
+    if ($null -ne $AllowedNums) {
+        $cleanAllowed = @($AllowedNums | Where-Object { $_ -ge 1 -and $_ -le 18 } | Select-Object -Unique | Sort-Object)
+    }
     $obj = @{
         enabled      = $Enabled
         allowed_nums = $cleanAllowed
@@ -617,16 +625,16 @@ function Parse-AllowedNumbersString([string]$RawText) {
             if ($v -ge 1 -and $v -le 18) { $nums += $v }
         }
     }
-    return @($nums | Select-Object -Unique | Sort-Object)
+    return ,([int[]]@($nums | Select-Object -Unique | Sort-Object))
 }
 
 function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
     $enabled = [bool]$CurrentCfg.Enabled
     $allowedSet = [System.Collections.Generic.HashSet[int]]::new()
     if (-not $enabled) {
-        foreach ($n in 1..18) { [void]$allowedSet.Add($n) }
+        foreach ($n in 1..18) { [void]$allowedSet.Add([int]$n) }
     } else {
-        foreach ($n in $CurrentCfg.AllowedNums) { [void]$allowedSet.Add([int]$n) }
+        foreach ($n in @($CurrentCfg.AllowedNums)) { [void]$allowedSet.Add([int]$n) }
     }
 
     while ($true) {
@@ -657,11 +665,11 @@ function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
         $inp = ([string](Read-Host "Selection")).Trim()
         if ([string]::IsNullOrEmpty($inp)) {
             if ($allowedSet.Count -eq 18) {
-                return @{ Enabled = $false; AllowedNums = @(1..18) }
+                return @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
             }
-            $arr = New-Object int[] $allowedSet.Count
-            $allowedSet.CopyTo($arr)
-            return @{ Enabled = $true; AllowedNums = @($arr | Sort-Object) }
+            $arr = @()
+            foreach ($item in $allowedSet) { $arr += [int]$item }
+            return @{ Enabled = $true; AllowedNums = [int[]]@($arr | Sort-Object) }
         }
         if ($inp.Equals("ALL", [System.StringComparison]::OrdinalIgnoreCase)) {
             $allowedSet.Clear()
@@ -669,7 +677,7 @@ function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
         }
         if ($inp.Equals("NONE", [System.StringComparison]::OrdinalIgnoreCase)) {
             $allowedSet.Clear()
-            foreach ($n in 1..18) { [void]$allowedSet.Add($n) }
+            foreach ($n in 1..18) { [void]$allowedSet.Add([int]$n) }
             continue
         }
         if ($inp.Equals("PASS", [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -747,7 +755,7 @@ function Fetch-UrlText([string]$Url, [bool]$Silent = $false) {
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
-        $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.1")
+        $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.2")
         $wc.Headers.Add("Cache-Control", "no-cache")
         $sep = $(if ($Url.Contains("?")) { "&" } else { "?" })
         $bustUrl = "$Url$($sep)t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
@@ -784,13 +792,17 @@ function Sync-LockedDomainSnapshots([bool]$Silent = $false) {
     }
 }
 
-function Format-HostsMarkerBlock([System.Collections.Generic.HashSet[string]]$HostSet, [string]$StartM, [string]$EndM) {
-    if (-not $HostSet -or $HostSet.Count -eq 0) { return "" }
-    $sorted = [string[]]::new($HostSet.Count)
-    $HostSet.CopyTo($sorted)
+function Format-HostsMarkerBlock($HostSet, [string]$StartM, [string]$EndM) {
+    if ($null -eq $HostSet -or $HostSet.Count -eq 0) { return "" }
+    $sorted = New-Object string[] ([int]$HostSet.Count)
+    $idx = 0
+    foreach ($item in $HostSet) {
+        $sorted[$idx] = [string]$item
+        $idx++
+    }
     [System.Array]::Sort($sorted, [System.StringComparer]::Ordinal)
 
-    $sb = [System.Text.StringBuilder]::new($HostSet.Count * 22)
+    $sb = New-Object System.Text.StringBuilder ([int]($sorted.Length * 22))
     [void]$sb.AppendLine($StartM)
     $total = $sorted.Length
     for ($i = 0; $i -lt $total; $i += 9) {
@@ -807,10 +819,10 @@ function Build-AdultHostSetFromSnapshot {
     if (-not (Test-Path -LiteralPath $LockedRawFile)) {
         Sync-LockedDomainSnapshots -Silent $true
     }
-    if (-not (Test-Path -LiteralPath $LockedRawFile)) { return $hostSet }
+    if (-not (Test-Path -LiteralPath $LockedRawFile)) { return ,$hostSet }
 
     $rawText = Read-ProtectedTextFile -Path $LockedRawFile
-    if ([string]::IsNullOrWhiteSpace($rawText)) { return $hostSet }
+    if ([string]::IsNullOrWhiteSpace($rawText)) { return ,$hostSet }
 
     foreach ($line in $rawText.Split([char[]]@("`r", "`n"), [System.StringSplitOptions]::RemoveEmptyEntries)) {
         $d = Clean-Domain -RawLine $line -EnforceWhitelist $true
@@ -819,15 +831,15 @@ function Build-AdultHostSetFromSnapshot {
             [void]$hostSet.Add("www.$d")
         }
     }
-    return $hostSet
+    return ,$hostSet
 }
 
 function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
     $outSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    if (-not $SocialCfg.Enabled) { return $outSet }
+    if (-not $SocialCfg.Enabled) { return ,$outSet }
 
     $allowedLookup = [System.Collections.Generic.HashSet[int]]::new()
-    foreach ($n in $SocialCfg.AllowedNums) { [void]$allowedLookup.Add([int]$n) }
+    foreach ($n in @($SocialCfg.AllowedNums)) { [void]$allowedLookup.Add([int]$n) }
 
     $grouped = @{}
     foreach ($p in $SocialPlatforms) {
@@ -873,7 +885,7 @@ function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
             [void]$outSet.Add("m.$d")
         }
     }
-    return $outSet
+    return ,$outSet
 }
 
 # --- Hosts File I/O, Override Stripping & Integrity Checks ---
@@ -906,8 +918,8 @@ function Replace-OrRemoveBlock([string]$HostsText, [string]$StartM, [string]$End
     }
 }
 
-function Strip-BypassOverrideLines([string]$BaseHostsText, [System.Collections.Generic.HashSet[string]]$ProtectedHosts) {
-    if (-not $ProtectedHosts -or $ProtectedHosts.Count -eq 0) { return $BaseHostsText }
+function Strip-BypassOverrideLines([string]$BaseHostsText, $ProtectedHosts) {
+    if ($null -eq $ProtectedHosts -or $ProtectedHosts.Count -eq 0) { return $BaseHostsText }
     $keptLines = New-Object System.Collections.Generic.List[string]
     foreach ($rawLine in ($BaseHostsText -split "`r?`n")) {
         $codePart = ($rawLine -split "#", 2)[0].Trim()
@@ -933,8 +945,8 @@ function Strip-BypassOverrideLines([string]$BaseHostsText, [System.Collections.G
     return ($keptLines -join "`r`n")
 }
 
-function Test-HasBypassOverrideLines([string]$HostsText, [System.Collections.Generic.HashSet[string]]$ProtectedHosts) {
-    if (-not $ProtectedHosts -or $ProtectedHosts.Count -eq 0) { return $false }
+function Test-HasBypassOverrideLines([string]$HostsText, $ProtectedHosts) {
+    if ($null -eq $ProtectedHosts -or $ProtectedHosts.Count -eq 0) { return $false }
     $stripped = Replace-OrRemoveBlock -HostsText $HostsText -StartM $StartMarker -EndM $EndMarker -NewBlockText $null
     $stripped = Replace-OrRemoveBlock -HostsText $stripped -StartM $SocialStartMarker -EndM $SocialEndMarker -NewBlockText $null
     foreach ($rawLine in ($stripped -split "`r?`n")) {
@@ -1083,8 +1095,13 @@ function Apply-AuthorizedHostsState([bool]$AdultEnabled, [hashtable]$SocialCfg, 
         }
         $socialSet = Build-BlockedSocialHostnames -SocialCfg $SocialCfg
 
-        $protectedUnion = [System.Collections.Generic.HashSet[string]]::new($adultSet, [System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($sh in $socialSet) { [void]$protectedUnion.Add($sh) }
+        $protectedUnion = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        if ($null -ne $adultSet) {
+            foreach ($ah in $adultSet) { [void]$protectedUnion.Add([string]$ah) }
+        }
+        if ($null -ne $socialSet) {
+            foreach ($sh in $socialSet) { [void]$protectedUnion.Add([string]$sh) }
+        }
 
         $currentHosts = Read-HostsFileSafely
         $cleanBase = Replace-OrRemoveBlock -HostsText $currentHosts -StartM $StartMarker -EndM $EndMarker -NewBlockText $null
@@ -1102,7 +1119,7 @@ function Apply-AuthorizedHostsState([bool]$AdultEnabled, [hashtable]$SocialCfg, 
         }
 
         Write-HostsFileSafely -Content $finalHosts -Silent $Silent
-        return @{ AdultCount = $adultSet.Count; SocialCount = $socialSet.Count }
+        return @{ AdultCount = [int]$adultSet.Count; SocialCount = [int]$socialSet.Count }
     } finally {
         Save-AdultState -AdultEnabled $AdultEnabled -RawSha256 $rawSha -UpdatingUntilTicks 0
     }
@@ -1115,7 +1132,6 @@ function Start-HostsWatcherDaemon {
     try {
         $mutex = New-Object System.Threading.Mutex($true, $WatcherMutexName, [ref]$createdNew)
     } catch {
-        # Another SYSTEM instance already holds the watcher mutex
         return
     }
     if (-not $createdNew) {
@@ -1210,8 +1226,13 @@ function Start-HostsWatcherDaemon {
                         $expectedSocialSha = ""
                     }
 
-                    $protectedUnion = [System.Collections.Generic.HashSet[string]]::new($adultSet, [System.StringComparer]::OrdinalIgnoreCase)
-                    foreach ($sh in $socialSet) { [void]$protectedUnion.Add($sh) }
+                    $protectedUnion = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    if ($null -ne $adultSet) {
+                        foreach ($ah in $adultSet) { [void]$protectedUnion.Add([string]$ah) }
+                    }
+                    if ($null -ne $socialSet) {
+                        foreach ($sh in $socialSet) { [void]$protectedUnion.Add([string]$sh) }
+                    }
 
                     $cachedConfigStamp = $nowStamp
                     [System.GC]::Collect()
@@ -1331,7 +1352,12 @@ function Install-BackgroundServices([bool]$Silent = $false) {
         # 2. Exele-Watcher (Continuous Real-Time Self-Healing Daemon + 5-Min Watchdog Respawn)
         $watchAction   = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$LocalScript`" -Watcher"
         $trigBootWatch = New-ScheduledTaskTrigger -AtStartup
-        $trigWatchdog  = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 365)
+        $trigWatchdog  = $null
+        try {
+            $trigWatchdog = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
+        } catch {
+            $trigWatchdog = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 30)
+        }
         $watchSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         Register-ScheduledTask -TaskName $WatcherTaskName -Action $watchAction -Trigger @($trigBootWatch, $trigWatchdog) -Principal $principal -Settings $watchSettings -Force | Out-Null
 
@@ -1395,14 +1421,14 @@ try {
             Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
             return
         }
-        $socialCfg = @{ Enabled = $false; AllowedNums = @(1..18) }
-        Save-SocialConfig -Enabled $false -AllowedNums @(1..18)
+        $socialCfg = @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
+        Save-SocialConfig -Enabled $false -AllowedNums ([int[]]@(1..18))
     } elseif ($WithSocial -or $AllowSocial -or $Mode -eq 2) {
         if (-not (Confirm-SocialPassword)) {
             Write-Host "[-] Authorization failed. Social Media Lock settings were not changed." -ForegroundColor Red
             return
         }
-        $parsedAllow = $(if ($AllowSocial) { Parse-AllowedNumbersString -RawText $AllowSocial } else { @() })
+        $parsedAllow = $(if ($AllowSocial) { Parse-AllowedNumbersString -RawText $AllowSocial } else { [int[]]@() })
         $socialCfg = @{ Enabled = $true; AllowedNums = $parsedAllow }
         Save-SocialConfig -Enabled $true -AllowedNums $parsedAllow
     } elseif ($Mode -eq 1 -or $SealAdult -or $DisableAdult -or $EnableAdult) {
@@ -1419,7 +1445,7 @@ try {
             $pwdBadge   = $(if (Test-HasSocialPassword) { "PASSWORD LOCKED" } else { "SET PASSWORD ON FIRST EDIT" })
 
             Write-Host "`n==========================================================================" -ForegroundColor Cyan
-            Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9.1)" -ForegroundColor White
+            Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9.2)" -ForegroundColor White
             Write-Host "  Adult Content Blocklist : $adultBadge" -ForegroundColor $(if ($adultState.AdultEnabled) { "Green" } else { "Yellow" })
             Write-Host "  Adult Cryptographic Seal: $sealBadge" -ForegroundColor $(if ($sealInfo.Sealed) { "Cyan" } else { "Yellow" })
             Write-Host "  Hosts Self-Healing Watch: $watchBadge" -ForegroundColor Green
@@ -1447,7 +1473,7 @@ try {
             } elseif ($choice -eq "2") {
                 if (Confirm-SocialPassword) {
                     if (-not (Test-Path -LiteralPath $SocialConfigFile)) {
-                        $socialCfg = @{ Enabled = $true; AllowedNums = @() }
+                        $socialCfg = @{ Enabled = $true; AllowedNums = [int[]]@() }
                     }
                     $socialCfg = Show-AtomicSocialMenu -CurrentCfg $socialCfg
                     Save-SocialConfig -Enabled $socialCfg.Enabled -AllowedNums $socialCfg.AllowedNums
@@ -1455,8 +1481,8 @@ try {
                 }
             } elseif ($choice -eq "3") {
                 if (Confirm-SocialPassword) {
-                    $socialCfg = @{ Enabled = $false; AllowedNums = @(1..18) }
-                    Save-SocialConfig -Enabled $false -AllowedNums @(1..18)
+                    $socialCfg = @{ Enabled = $false; AllowedNums = [int[]]@(1..18) }
+                    Save-SocialConfig -Enabled $false -AllowedNums ([int[]]@(1..18))
                     break
                 }
             } elseif ($choice -eq "4") {
@@ -1492,7 +1518,7 @@ try {
     $sealFinal = Get-EntropySealInfo
     $blockedCategories = $(if ($socialCfg.Enabled) { 18 - $socialCfg.AllowedNums.Count } else { 0 })
 
-    Write-Host "`n[+] Exele Windows v9.1 Setup Complete!" -ForegroundColor Green
+    Write-Host "`n[+] Exele Windows v9.2 Setup Complete!" -ForegroundColor Green
     if ($adultState.AdultEnabled) {
         Write-Host "    Adult Content : $($counts.AdultCount.ToString('N0')) verified hostnames BLOCKED" -ForegroundColor Green
     } else {
