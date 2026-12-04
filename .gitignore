@@ -6,9 +6,9 @@
 !LICENSE
 !README.md
 !exele_client.py
+!exele_watcher.py
 !exele.ps1
 !raw_domains.txt
-!cleaned_domains.txt
 !host_names.txt
 !social_media_domains.txt
 !social_host_names.txt
