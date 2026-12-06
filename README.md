@@ -1,110 +1,162 @@
-# Exele: Permanent Adult Site & Atomic Social Media Blocker
+# Exele — Self-Healing Adult Content Blocker & Atomic Social Media Locker
 
-Named from the Greek command *ἔξελε* (*"tear it out"* — Matthew 5:29), **Exele** is an actively scraped, self-updating, and self-healing adult content and atomic social media blocker for **Linux**, **Windows 10/11**, and **Android DNS filters**.
-
-Unlike cloud or screenshot-based filters, Exele runs **100% locally** at the OS hosts, kernel file-watcher, and browser-policy layers with zero cloud telemetry, zero idle CPU drain, and built-in **DNS-over-HTTPS (DoH) lockdowns** so browsers cannot bypass system filtering.
+Exele is an open-source domain blocklist repository and standalone desktop protection suite for **Windows 10 / 11** and **Linux**. It combines continuously scraped and DNS-verified adult blocklists with an **18-category Atomic Social Media & Video Locker**, browser DNS-over-HTTPS (DoH) policy enforcement, real-time hosts self-healing, and an optional one-way **Cryptographic Entropy Seal**.
 
 ---
 
 ## Key Capabilities
 
-- **Verified-Only Adult Blocklists (Zero DNS Bloat):** Exclusively uses **DNS-verified active adult base domains (`raw_domains.txt`)** across Linux, Windows, and Android—retiring synthetic mirror bloat for instant DNS resolution and zero `Dnscache` lag while blocking tens of thousands of active adult websites, tube mirrors, and directory aggregators.
-- **Cryptographic Entropy Seal & Self-Healing `hosts` Watcher (Linux & Windows):** Runs a 0%-idle-CPU real-time watcher daemon (`exele-watcher.service` on Linux; `Exele-Watcher` `SYSTEM` daemon on Windows) against a locked local snapshot of `raw_domains.txt` synced from GitHub. Any unauthorized edit, IP-override line, or `sudo`/Administrator overwrite of `hosts` without flipping the unsealed switch—or at any time after forging the one-way **Cryptographic Entropy Seal**—triggers an immediate `hosts` rebuild and DNS cache flush.
-- **Password-Locked 1–18 Atomic Social Media & Video Blocker (900+ Hostnames):** Protected behind a separate `PBKDF2-HMAC-SHA256` password on both Linux and Windows so you can customize social access without touching adult protection. All **18 categories default to BLOCKED**; enter comma-separated numbers (`1–18`, e.g., `1, 5, 10`) to turn specific platforms **OFF (Allowed)**.
-- **Browser DoH Bypass Lockdown:** Automatically disables built-in encrypted DNS bypasses across **Firefox, Chrome, Brave, Edge, and Chromium** via managed enterprise policies (`policies.json`, `exele_doh.json`, and Windows Registry policies).
-- **Zero-Maintenance Weekly Auto-Updates:** Configures a lightweight SHA-256 change-checked updater (`/etc/cron.d/exele-autoupdate` on Linux; `Exele-AutoUpdate` Scheduled Task on Windows) that refreshes blocklists every Sunday at 03:00 and at boot while preserving your exact 1–18 social configuration.
-- **False-Positive Whitelist Protection:** Curated `SAFE_WHITELIST` ensures search engines, CDNs, developer infrastructure, news outlets, and everyday retail sites are never inadvertently blocked.
+* **Continuously Pruned Adult Blocklists:** Aggregates and sanitizes adult domains while enforcing a canonical safe whitelist so mainstream search engines, CDNs, developer tools, shopping sites, and operating system services remain accessible.
+* **Zero-Lag OS Tuning:**
+  * **Windows (`exele.ps1`):** Uses the active DNS-verified snapshot (`raw_domains.txt`) packed 9 hostnames per `0.0.0.0` entry and tunes the Windows `Dnscache` service for fast local lookups.
+  * **Linux (`exele_client.py` / `exele`):** Merges `raw_domains.txt` and `cleaned_domains.txt` (520,000+ root domains, 9 hostnames per `0.0.0.0` line) directly into `/etc/hosts`.
+* **Atomic Social Media & Video Locker (`[1-18]`):** Granularly block or allow 18 distinct social media, video, live-streaming, messaging, forum, and dating categories protected by a separate PBKDF2-SHA256 password.
+* **Browser DoH Lockdown:** Configures enterprise policies across Chrome, Brave, Edge, Chromium, and Firefox (`DnsOverHttpsMode = off`) so browsers respect the system `hosts` file instead of bypassing local DNS.
+* **Real-Time Self-Healing (`Exele-Watcher` on Windows / Cron Sync on Linux):** Monitors the system `hosts` file and Registry `DataBasePath` to automatically restore authorized blocklists if entries are deleted or overridden, paired with automatic weekly GitHub updates.
+* **Optional Cryptographic Entropy Seal:** Generates chaotic hardware + keystroke timing-jitter entropy, derives a one-way SHA-256 commitment, discards the raw secret in RAM, and locks the Adult Content blocklist permanently ON while keeping Social Media `[1-18]` adjustable via your separate password.
 
 ---
 
-## Atomic Social Media & Video Categories (1–18)
+## Windows 10 / 11 Setup (`exele.ps1` v9.4)
 
-When Social Media Locking is enabled, **all 18 sections are BLOCKED by default**. Unlock with your Social Media Password and type numbers separated by commas (for example `1, 5, 10`) to turn those specific sections **OFF (Allowed)**:
+### Option A — 1-Step Launch (Recommended for Most Users)
 
-1. **YouTube** (YouTube, YT Music, YT Kids, Invidious & Piped)
-2. **Instagram** (instagram.com, cdninstagram.com & ig.me)
-3. **Facebook** (facebook.com, fb.watch, fbcdn.net & Meta)
-4. **Threads** (threads.net & threads.com)
-5. **WhatsApp & Messenger** (whatsapp.com, messenger.com, wa.me & m.me)
-6. **TikTok, Lemon8 & CapCut** (tiktok.com, Douyin, Lemon8 & CapCut)
-7. **X / Twitter** (x.com, twitter.com, t.co & Nitter mirrors)
-8. **Reddit** (reddit.com, redd.it, Redlib & Teddit)
-9. **Snapchat** (snapchat.com, sc-cdn.net & Bitmoji)
-10. **Discord** (discord.com, discordapp.com & discord.gg)
-11. **Twitch, Kick & Live Streams** (Twitch, Kick, Bigo Live, Trovo & DLive)
-12. **Other Video Sites** (Rumble, Vimeo, Dailymotion, Odysee, Bitchute & Bilibili)
-13. **Pinterest** (pinterest.com, pinterest.ca & pin.it)
-14. **Tumblr, Imgur, 9GAG & Image Boards** (DeviantArt, VSCO, Pixiv & 4chan)
-15. **Bluesky, Mastodon & Fediverse** (Lemmy, Truth Social, Gab & Parler)
-16. **Telegram, Signal & Chat Apps** (Telegram, Signal, Kik, Viber, Line & WeChat)
-17. **LinkedIn, Quora, Medium & Fanfic** (Substack, Patreon, Wattpad & AO3)
-18. **Dating & Regional Social Apps** (Tinder, Bumble, Hinge, Badoo, VK & Nextdoor)
+Running Exele directly in memory bypasses Windows default script restrictions (`Restricted` execution policy and browser file-unblocking prompts) automatically:
 
----
+1. Press **`Win + R`** on your keyboard to open the Windows **Run** box (or open **PowerShell** / **Command Prompt**).
+2. Paste the command below, press **Enter**, and click **Yes** on the Administrator User Account Control prompt:
 
-## Linux Mint / Ubuntu / Debian (1-Command Install)
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ('https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1?t='+(Get-Random))|iex"
+```
 
-**Option 1: Install & Open the Interactive Configuration Menu (Entropy Seal + Watcher + 1–18 Social Locker)**
+### Option B — Running a Downloaded `exele.ps1` File
 
-    curl -fLo exele.tar.gz "https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/releases/download/AdultBlocker/exele-linux-x64.tar.gz" && tar -xzf exele.tar.gz && rm -f exele.tar.gz && sudo ./exele --install-auto-update
+Fresh Windows installations block downloaded `.ps1` scripts by default (`Restricted` ExecutionPolicy + browser Mark-of-the-Web). If you manually downloaded `exele.ps1` to your `Downloads` folder, run this single command in **PowerShell** or **Command Prompt** to bypass both restrictions and launch the menu:
 
-**Option 2: Block Verified Adult Content ONLY + Install Self-Healing Watcher**
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Downloads\exele.ps1"
+```
 
-    curl -fLo exele.tar.gz "https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/releases/download/AdultBlocker/exele-linux-x64.tar.gz" && tar -xzf exele.tar.gz && rm -f exele.tar.gz && sudo ./exele --adult-only --install-auto-update
+*(If you already have an interactive PowerShell session open in your `Downloads` folder and prefer session-scoped commands, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` followed by `Unblock-File .\exele.ps1` and `.\exele.ps1`.)*
 
-**Option 3: Block Adult Content + All 1–18 Social Media & Video Categories**
+### Using the Persistent Windows Menu & Reopening Exele
 
-    curl -fLo exele.tar.gz "https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/releases/download/AdultBlocker/exele-linux-x64.tar.gz" && tar -xzf exele.tar.gz && rm -f exele.tar.gz && sudo ./exele --with-social --install-auto-update
+Inside the interactive controller (`[0-5]`):
 
-**Manage Social Categories, Seal Adult Blocking, or Force an Update Anytime After Installing (Linux):**
+* **`[1]` Sync Latest Blocklists from GitHub & Apply Now** — Downloads the latest verified `raw_domains.txt` and `social_media_domains.txt` into `C:\ProgramData\Exele`, writes the Windows `hosts` file, enforces browser DoH Registry policies, registers the `Exele-Watcher` + `Exele-AutoUpdate` Scheduled Tasks, and installs the `exele` system command.
+* **`[2]` Configure Social Media & Video Atomization `[1-18]`** — Prompts for your Social Media password (created on first edit) and lets you toggle specific categories OFF/Allowed (e.g., `1, 5, 10`), `ALL`, `NONE`, `PASS`, or `BACK`.
+* **`[3]` Turn OFF All Social Media Blocking (Adult-Only)** — Password-protected shortcut to allow all 18 social categories while keeping Adult Content blocked.
+* **`[4]` Flip Unsealed Adult Blocklist Switch** — Toggles Adult blocking ON/OFF while unsealed (permanently disabled once the Entropy Seal is forged).
+* **`[5]` Forge Permanent Cryptographic Entropy Seal** — Performs the irreversible 32-keystroke timing-jitter lock so Adult blocking cannot be switched off.
+* **`[0]` Exit** — Closes the controller window while background protection stays active.
 
-    sudo exele
-    sudo exele --with-social
-    sudo exele --allow-social "1,5,10"
-    sudo exele --remove-social
-    sudo exele --force
+**Quick Reopen Anytime:** Once `[1]` has run at least once, press **`Win + R`**, type **`exele`**, and press **Enter** to reopen the controller menu without pasting the GitHub URL again.
 
----
+### Windows CLI Flags (Unattended / Sysadmin Use)
 
-## Windows 10 / 11 (1-Command PowerShell Install)
+```powershell
+# Force-sync latest snapshots from GitHub and apply current configuration
+exele -Force
 
-**Option 1: Install & Open the Interactive Menu [1–5] (Entropy Seal + Self-Healing Watcher + 1–18 Social Locker)** — Open **PowerShell** and paste:
+# Apply Adult-Only blocking (prompts for Social password if already set)
+exele -AdultOnly
 
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "irm 'https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1' | iex"
+# Block all social categories except YouTube (1), WhatsApp/Messenger (5), and Discord (10)
+exele -AllowSocial "1,5,10"
 
-**Option 2: Block Verified Adult Content ONLY + Install Self-Healing Watcher**
-
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1'))) -AdultOnly"
-
-**Option 3: Block Adult Content + All 1–18 Social Media & Video Sites (Direct Install)**
-
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1'))) -WithSocial"
-
-**Forge Permanent Adult Entropy Seal or Adjust 1–18 Social Categories Anytime (Windows PowerShell):**
-
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1'))) -SealAdult"
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1'))) -AllowSocial '1,5,10'"
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele.ps1'))) -RemoveSocial"
+# Forge the permanent Adult Entropy Seal directly from CLI
+exele -SealAdult
+```
 
 ---
 
-## Android Custom DNS Lists (RethinkDNS / Blokada / AdAway)
+## Linux Setup (Mint, Ubuntu, Debian, Fedora, Arch)
 
-Add either (or both) raw hosts files to your Android DNS/VPN filter:
+### Option A — Standalone x64 Binary (`AdultBlocker` Release)
 
-- **Adult Content Blocklist (Required — Verified Active Domains Only):**
+Download and install the self-contained PyInstaller binary into `/usr/local/bin/exele`:
 
-    https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/host_names.txt
+```bash
+curl -fsSL https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/releases/download/AdultBlocker/exele-linux-x64.tar.gz -o /tmp/exele-linux-x64.tar.gz
+sudo tar -xzf /tmp/exele-linux-x64.tar.gz -C /usr/local/bin
+sudo chmod +x /usr/local/bin/exele
+sudo exele
+```
 
-- **Social Media & Video Blocklist (Optional):**
+### Option B — Standalone Python 3 Script (`exele_client.py`)
 
-    https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/social_host_names.txt
+Runs on standard Python 3 using only the standard library:
+
+```bash
+sudo curl -fsSL https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/exele_client.py -o /usr/local/bin/exele
+sudo chmod +x /usr/local/bin/exele
+sudo python3 /usr/local/bin/exele
+```
+
+Linux installations merge `raw_domains.txt` and `cleaned_domains.txt` into `/etc/hosts`, lock browser DoH via Firefox `policies.json` and Chromium `exele_doh.json`, store SHA-256 state in `/var/lib/exele/state.json`, and configure automatic weekly Sunday `03:00` + `@reboot` updates in `/etc/cron.d/exele-autoupdate`.
 
 ---
 
-## Release Asset Details
+## 18 Atomic Social Media & Video Categories
 
-- `exele-linux-x64.tar.gz` — Standalone 64-bit Linux x86_64 archive containing `exele` and `exele-watcher` compiled from `exele_client.py` and `exele_watcher.py` (installs to `/usr/local/bin/exele` and `/usr/local/bin/exele-watcher`, configures the self-healing `exele-watcher.service` daemon, stores sealed/password state in `/var/lib/exele`, and schedules `/etc/cron.d/exele-autoupdate`).
-- `exele.ps1` — Standalone Windows 10/11 PowerShell v9 installer, self-healing `FileSystemWatcher` daemon (`Exele-Watcher`), Cryptographic Entropy Seal generator, and atomic `1–18` social configurator (runs under `NT AUTHORITY\SYSTEM` ACLs in `C:\ProgramData\Exele`, locks browser DoH policies via Registry, writes verified `raw_domains.txt` to Windows `hosts` with zero `Dnscache` lag, and registers the weekly `Exele-AutoUpdate` Scheduled Task).
+All 18 categories are mapped consistently across Exele clients:
 
-Love the Lord your God, with all your heart mind and soul. Go and sin no more.
+| # | Category ID | Platforms & Mirrors Covered |
+|---|---|---|
+| `1` | `youtube` | YouTube, YouTube Music, YouTube Kids, `youtu.be`, Invidious & Piped mirrors |
+| `2` | `instagram` | Instagram (`instagram.com`, `cdninstagram.com`, `ig.me`) |
+| `3` | `facebook` | Facebook (`facebook.com`, `fb.com`, `fb.watch`, `fbcdn.net`, `meta.com`) |
+| `4` | `threads` | Threads (`threads.net`, `threads.com`) |
+| `5` | `whatsapp_messenger` | WhatsApp & Messenger (`whatsapp.com`, `wa.me`, `messenger.com`, `m.me`) |
+| `6` | `tiktok` | TikTok, Douyin, Lemon8 & CapCut |
+| `7` | `twitter_x` | X / Twitter (`x.com`, `twitter.com`, `t.co`) & Nitter/FxTwitter mirrors |
+| `8` | `reddit` | Reddit (`reddit.com`, `redd.it`) & Redlib/Teddit mirrors |
+| `9` | `snapchat` | Snapchat (`snapchat.com`, `sc-cdn.net`) & Bitmoji |
+| `10` | `discord` | Discord (`discord.com`, `discordapp.com`, `discord.gg`) |
+| `11` | `twitch_kick` | Twitch, Kick, Bigo, Likee, Trovo, DLive & live-streaming platforms |
+| `12` | `video_platforms` | Rumble, Vimeo, Dailymotion, Odysee, Bitchute, Bilibili & video portals |
+| `13` | `pinterest` | Pinterest regional domains (`pinterest.com`, `pinterest.ca`, `pin.it`) |
+| `14` | `tumblr_imgur` | Tumblr, Imgur, 9GAG, DeviantArt, VSCO, Pixiv, GIPHY & image boards |
+| `15` | `decentralized` | Bluesky, Mastodon, Lemmy, Nostr, Minds, Truth Social, Gab & Parler |
+| `16` | `telegram_messengers` | Telegram, Signal, Kik, Viber, LINE, WeChat, Matrix/Element & chat apps |
+| `17` | `blogs_forums` | LinkedIn, Quora, Medium, Substack, Patreon, Wattpad, AO3 & forums |
+| `18` | `dating_regional` | Tinder, Bumble, Hinge, Match, OkCupid, Badoo, VK, Weibo & Nextdoor |
+
+---
+
+## Raw Blocklist Files (Pi-hole, AdGuard Home, pfSense & Routers)
+
+Network administrators can subscribe directly to the raw blocklist files in this repository. Exact domain counts vary slightly as newly discovered domains are added and dead `NXDOMAIN` entries are pruned:
+
+| File | Format | Description & Typical Scope | Raw Subscription URL |
+|---|---|---|---|
+| `raw_domains.txt` | Plain root domains (`1` per line) | Active, DNS-verified adult domains (~44,000+ root domains / ~88,000+ hostnames with `www.`) | `[https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/raw_domains.txt](https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/raw_domains.txt)` |
+| `cleaned_domains.txt` | Plain root domains (`1` per line) | Extended scraped & whitelist-sanitized adult domain archive (520,000+ combined with `raw_domains.txt`) | `[https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/cleaned_domains.txt](https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/cleaned_domains.txt)` |
+| `host_names.txt` | Standard `0.0.0.0` hosts format | Ready-to-import adult hosts list for Pi-hole, AdGuard Home, routers, and firewalls | `[https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/host_names.txt](https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/host_names.txt)` |
+| `social_media_domains.txt` | Categorized root domains | Social media, video, streaming, messaging, forum, and dating domains | `[https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/social_media_domains.txt](https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/social_media_domains.txt)` |
+| `social_host_names.txt` | Standard `0.0.0.0` hosts format | Ready-to-import social media & video hosts blocklist | `[https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/social_host_names.txt](https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main/social_host_names.txt)` |
+
+---
+
+## Verifying Protection After Setup
+
+1. **Restart Open Web Browsers:** Fully close and reopen Chrome, Brave, Edge, or Firefox once after initial setup so the browser reloads enterprise DoH Registry/JSON policies and clears active socket pools.
+2. **Test DNS Resolution (Windows PowerShell):**
+
+```powershell
+Resolve-DnsName exampleadultdomain.com
+```
+
+Blocked domains resolve immediately to `0.0.0.0`.
+3. **Check Background Services (Windows PowerShell):**
+
+```powershell
+Get-ScheduledTask -TaskName "Exele-*" | Select-Object TaskName, State
+```
+
+---
+
+## License
+
+See `LICENSE` in this repository for licensing terms.

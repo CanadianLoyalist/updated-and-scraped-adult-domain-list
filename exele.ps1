@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Exele Standalone Windows Client (v9.3 - Persistent Menu Loop, Self-Healing Hosts Watcher, Entropy Seal & 1-18 Social Locker)
+    Exele Standalone Windows Client (v9.4 - PS 5.1 Native Array Sort, Persistent Menu Loop, Self-Healing Watcher & 1-18 Social Locker)
     Repository: https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list
 #>
 param(
@@ -105,6 +105,7 @@ $ScriptSelfUrl     = "$GitHubRawBase/exele.ps1"
 
 $DefaultEtcDir     = "$env:SystemRoot\System32\drivers\etc"
 $HostsPath         = "$DefaultEtcDir\hosts"
+$CliShimPath       = "$env:SystemRoot\System32\exele.cmd"
 $StateDir          = "$env:ProgramData\Exele"
 $AltEtcDir         = "$StateDir\etc"
 $StateFile         = "$StateDir\state.json"
@@ -277,6 +278,39 @@ $SocialPlatforms = @(
     }
 )
 
+# --- PS 5.1 & PS 7 Native Array Helper (Zero System.Linq Dependency) ---
+function ConvertTo-SortedStringArray($Collection) {
+    if ($null -eq $Collection) {
+        return ,([string[]]@())
+    }
+    $ordComparer = [System.Collections.IComparer][System.StringComparer]::Ordinal
+    if ($Collection -is [System.Collections.Generic.ICollection[string]]) {
+        $count = $Collection.Count
+        if ($count -le 0) {
+            return ,([string[]]@())
+        }
+        $arr = New-Object string[] $count
+        $Collection.CopyTo($arr, 0)
+        [System.Array]::Sort($arr, $ordComparer)
+        return ,$arr
+    }
+    $list = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $Collection) {
+        if ($null -ne $item) {
+            $s = [string]$item
+            if ($s.Length -gt 0) {
+                [void]$list.Add($s)
+            }
+        }
+    }
+    if ($list.Count -le 0) {
+        return ,([string[]]@())
+    }
+    $arrFallback = $list.ToArray()
+    [System.Array]::Sort($arrFallback, $ordComparer)
+    return ,$arrFallback
+}
+
 # --- Protected Storage & Network Helpers ---
 function Initialize-StateDir {
     if (-not (Test-Path -LiteralPath $StateDir)) {
@@ -386,7 +420,7 @@ function Fetch-UrlText([string]$Url, [bool]$Silent = $false) {
             $wc = New-Object System.Net.WebClient
             $wc.Encoding = [System.Text.Encoding]::UTF8
             $wc.Headers.Add("Cache-Control", "no-cache")
-            $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.3")
+            $wc.Headers.Add("User-Agent", "Exele-Windows-Client/9.4")
             return $wc.DownloadString($bustUrl)
         } catch {
             if ($attempt -eq 3 -and -not $Silent) {
@@ -448,30 +482,45 @@ function Sync-LockedDomainSnapshots([bool]$Silent = $false, [bool]$Force = $true
     $rawTxt = Fetch-UrlText -Url $RawDomainsUrl -Silent $Silent
     if (-not [string]::IsNullOrWhiteSpace($rawTxt)) {
         $validLines = 0
-        foreach ($ln in ($rawTxt -split "`r?`n")) {
-            if ($null -ne (Clean-Domain -RawLine $ln -EnforceWhitelist $true)) {
-                $validLines++
-                if ($validLines -ge 5000) { break }
+        $srCheck = New-Object System.IO.StringReader($rawTxt)
+        try {
+            while ($null -ne ($ln = $srCheck.ReadLine())) {
+                if ($null -ne (Clean-Domain -RawLine $ln -EnforceWhitelist $true)) {
+                    $validLines++
+                    if ($validLines -ge 5000) { break }
+                }
             }
+        } finally {
+            $srCheck.Close()
         }
+
         if ($validLines -ge 5000) {
             $seal = Get-EntropySealInfo
             if ($seal.Sealed -and $hasRaw) {
                 $merged = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                 $oldRaw = Read-ProtectedTextFile -Path $LockedRawFile
                 if ($oldRaw) {
-                    foreach ($l in ($oldRaw -split "`r?`n")) {
-                        $cd = Clean-Domain -RawLine $l -EnforceWhitelist $true
-                        if ($cd) { [void]$merged.Add($cd) }
+                    $srOld = New-Object System.IO.StringReader($oldRaw)
+                    try {
+                        while ($null -ne ($l = $srOld.ReadLine())) {
+                            $cd = Clean-Domain -RawLine $l -EnforceWhitelist $true
+                            if ($cd) { [void]$merged.Add($cd) }
+                        }
+                    } finally {
+                        $srOld.Close()
                     }
                 }
-                foreach ($l in ($rawTxt -split "`r?`n")) {
-                    $cd = Clean-Domain -RawLine $l -EnforceWhitelist $true
-                    if ($cd) { [void]$merged.Add($cd) }
+                $srNew = New-Object System.IO.StringReader($rawTxt)
+                try {
+                    while ($null -ne ($l2 = $srNew.ReadLine())) {
+                        $cd2 = Clean-Domain -RawLine $l2 -EnforceWhitelist $true
+                        if ($cd2) { [void]$merged.Add($cd2) }
+                    }
+                } finally {
+                    $srNew.Close()
                 }
-                $arr = [System.Linq.Enumerable]::ToArray($merged)
-                [Array]::Sort($arr, [System.StringComparer]::Ordinal)
-                Write-ProtectedTextFile -Path $LockedRawFile -Text (($arr -join "`r`n") + "`r`n") -ReadOnly $true
+                $arr = ConvertTo-SortedStringArray -Collection $merged
+                Write-ProtectedTextFile -Path $LockedRawFile -Text (([string]::Join("`r`n", $arr)) + "`r`n") -ReadOnly $true
             } else {
                 Write-ProtectedTextFile -Path $LockedRawFile -Text $rawTxt -ReadOnly $true
             }
@@ -803,18 +852,18 @@ function Load-SocialConfig {
                 }
                 return @{
                     Enabled     = [bool]$cfg.enabled
-                    AllowedNums = @($allowed | Select-Object -Unique | Sort-Object)
+                    AllowedNums = [int[]]@($allowed | Select-Object -Unique | Sort-Object)
                 }
             }
         } catch {}
     }
-    return @{ Enabled = $true; AllowedNums = @() }
+    return @{ Enabled = $true; AllowedNums = [int[]]@() }
 }
 
 function Save-SocialConfig([bool]$Enabled, [int[]]$AllowedNums = @()) {
-    $cleanAllowed = @()
+    $cleanAllowed = [int[]]@()
     if ($null -ne $AllowedNums) {
-        $cleanAllowed = @($AllowedNums | Where-Object { $_ -ge 1 -and $_ -le 18 } | Select-Object -Unique | Sort-Object)
+        $cleanAllowed = [int[]]@($AllowedNums | Where-Object { $_ -ge 1 -and $_ -le 18 } | Select-Object -Unique | Sort-Object)
     }
     $obj = @{
         enabled      = $Enabled
@@ -948,22 +997,27 @@ function Build-AdultHostSetFromSnapshot {
     }
     $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $raw = Read-ProtectedTextFile -Path $LockedRawFile
-    if ([string]::IsNullOrWhiteSpace($raw)) { return $set }
+    if ([string]::IsNullOrWhiteSpace($raw)) { return ,$set }
 
-    foreach ($line in ($raw -split "`r?`n")) {
-        $d = Clean-Domain -RawLine $line -EnforceWhitelist $true
-        if ($null -ne $d) {
-            [void]$set.Add($d)
-            [void]$set.Add("www.$d")
+    $sr = New-Object System.IO.StringReader($raw)
+    try {
+        while ($null -ne ($line = $sr.ReadLine())) {
+            $d = Clean-Domain -RawLine $line -EnforceWhitelist $true
+            if ($null -ne $d) {
+                [void]$set.Add($d)
+                [void]$set.Add("www.$d")
+            }
         }
+    } finally {
+        $sr.Close()
     }
-    return $set
+    return ,$set
 }
 
 function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
     $out = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if ($null -eq $SocialCfg -or (-not [bool]$SocialCfg.Enabled)) {
-        return $out
+        return ,$out
     }
 
     $allowedIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -976,7 +1030,7 @@ function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
             }
         }
     }
-    if ($allowedIds.Count -ge 18) { return $out }
+    if ($allowedIds.Count -ge 18) { return ,$out }
 
     $neverBlock = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
         "github.com","www.github.com","githubusercontent.com","raw.githubusercontent.com","github.io","localhost"
@@ -1000,36 +1054,40 @@ function Build-BlockedSocialHostnames([hashtable]$SocialCfg) {
     $rawSoc = Read-ProtectedTextFile -Path $LockedSocialFile
     if (-not [string]::IsNullOrWhiteSpace($rawSoc)) {
         $section = ""
-        foreach ($line in ($rawSoc -split "`r?`n")) {
-            $trimmed = $line.Trim()
-            if ([string]::IsNullOrEmpty($trimmed)) { continue }
-            if ($trimmed.StartsWith("#")) {
-                $section = $trimmed
-                continue
-            }
-            $dom = Clean-Domain -RawLine $trimmed -EnforceWhitelist $false
-            if ($null -ne $dom -and -not $neverBlock.Contains($dom)) {
-                $catId = Classify-SocialDomain -Domain $dom -SectionHeader $section
-                if (-not $allowedIds.Contains($catId)) {
-                    [void]$out.Add($dom)
-                    [void]$out.Add("www.$dom")
+        $srSoc = New-Object System.IO.StringReader($rawSoc)
+        try {
+            while ($null -ne ($line = $srSoc.ReadLine())) {
+                $trimmed = $line.Trim()
+                if ([string]::IsNullOrEmpty($trimmed)) { continue }
+                if ($trimmed.StartsWith("#")) {
+                    $section = $trimmed
+                    continue
+                }
+                $dom = Clean-Domain -RawLine $trimmed -EnforceWhitelist $false
+                if ($null -ne $dom -and -not $neverBlock.Contains($dom)) {
+                    $catId = Classify-SocialDomain -Domain $dom -SectionHeader $section
+                    if (-not $allowedIds.Contains($catId)) {
+                        [void]$out.Add($dom)
+                        [void]$out.Add("www.$dom")
+                    }
                 }
             }
+        } finally {
+            $srSoc.Close()
         }
     }
-    return $out
+    return ,$out
 }
 
 function Format-HostsMarkerBlock($HostSet, [string]$StartM, [string]$EndM) {
-    if ($null -eq $HostSet -or $HostSet.Count -eq 0) { return "" }
-    $sorted = [System.Linq.Enumerable]::ToArray($HostSet)
-    [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    $sorted = ConvertTo-SortedStringArray -Collection $HostSet
+    if ($null -eq $sorted -or $sorted.Length -eq 0) { return "" }
 
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine($StartM)
     $total = $sorted.Length
     for ($i = 0; $i -lt $total; $i += 9) {
-        $count = [Math]::Min(9, $total - $i)
+        $count = [int][Math]::Min(9, ($total - $i))
         $chunk = [string]::Join(" ", $sorted, $i, $count)
         [void]$sb.Append("0.0.0.0`t").AppendLine($chunk)
     }
@@ -1248,11 +1306,11 @@ function Apply-AuthorizedHostsState([bool]$AdultEnabled, [hashtable]$SocialCfg, 
         $socialSet = Build-BlockedSocialHostnames -SocialCfg $SocialCfg
 
         $protectedUnion = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        if ($null -ne $adultSet) {
-            foreach ($ah in $adultSet) { [void]$protectedUnion.Add([string]$ah) }
+        if ($null -ne $adultSet -and $adultSet.Count -gt 0) {
+            $protectedUnion.UnionWith($adultSet)
         }
-        if ($null -ne $socialSet) {
-            foreach ($sh in $socialSet) { [void]$protectedUnion.Add([string]$sh) }
+        if ($null -ne $socialSet -and $socialSet.Count -gt 0) {
+            $protectedUnion.UnionWith($socialSet)
         }
 
         $currentHosts = Read-HostsFileSafely
@@ -1299,7 +1357,7 @@ function Start-HostsWatcherDaemon {
 
         $cachedConfigStamp = ""
         $adultEnabled = $true
-        $socialCfg = @{ Enabled = $true; AllowedNums = @() }
+        $socialCfg = @{ Enabled = $true; AllowedNums = [int[]]@() }
         $adultSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $protectedUnion = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $expectedAdultBlock = ""
@@ -1379,11 +1437,11 @@ function Start-HostsWatcherDaemon {
                     }
 
                     $protectedUnion = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-                    if ($null -ne $adultSet) {
-                        foreach ($ah in $adultSet) { [void]$protectedUnion.Add([string]$ah) }
+                    if ($null -ne $adultSet -and $adultSet.Count -gt 0) {
+                        $protectedUnion.UnionWith($adultSet)
                     }
-                    if ($null -ne $socialSet) {
-                        foreach ($sh in $socialSet) { [void]$protectedUnion.Add([string]$sh) }
+                    if ($null -ne $socialSet -and $socialSet.Count -gt 0) {
+                        $protectedUnion.UnionWith($socialSet)
                     }
 
                     $cachedConfigStamp = $nowStamp
@@ -1458,7 +1516,7 @@ function Start-HostsWatcherDaemon {
     }
 }
 
-# --- Install Scheduled Tasks (Weekly GitHub Sync + Real-Time Exele-Watcher) ---
+# --- Install Scheduled Tasks + System32 'exele' CLI Launcher ---
 function Test-IsWatcherRunning {
     $existing = $null
     try {
@@ -1475,25 +1533,29 @@ function Test-IsWatcherRunning {
     }
 }
 
-function Install-BackgroundServices([bool]$Silent = $false) {
+function Install-BackgroundServices([bool]$Silent = $false, [bool]$RefreshScript = $false) {
     Initialize-StateDir
     try {
-        if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
-            if ($PSCommandPath -ne $LocalScript) {
-                $srcTxt = Read-ProtectedTextFile -Path $PSCommandPath
-                if ($srcTxt) {
-                    Write-ProtectedTextFile -Path $LocalScript -Text $srcTxt -ReadOnly $true -UseBom $true
-                }
+        if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath) -and ($PSCommandPath -ne $LocalScript)) {
+            $srcTxt = Read-ProtectedTextFile -Path $PSCommandPath
+            if ($srcTxt) {
+                Write-ProtectedTextFile -Path $LocalScript -Text $srcTxt -ReadOnly $true -UseBom $true
             }
-        } else {
+        } elseif ($RefreshScript -or (-not (Test-Path -LiteralPath $LocalScript))) {
             $selfTxt = Fetch-UrlText -Url $ScriptSelfUrl -Silent $true
-            if (-not $selfTxt -and $MyInvocation.MyCommand.ScriptBlock) {
+            if ((-not $selfTxt -or ($selfTxt -notmatch 'Start-HostsWatcherDaemon')) -and $MyInvocation.MyCommand.ScriptBlock) {
                 $selfTxt = $MyInvocation.MyCommand.ScriptBlock.ToString()
             }
-            if ($selfTxt) {
+            if ($selfTxt -and ($selfTxt -match 'Start-HostsWatcherDaemon')) {
                 Write-ProtectedTextFile -Path $LocalScript -Text $selfTxt -ReadOnly $true -UseBom $true
             }
         }
+
+        # Install 'exele' command shim in System32 so Win+R / CMD / PowerShell 'exele' works anytime
+        try {
+            $shimBody = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%ProgramData%\Exele\exele.ps1`" %*`r`n"
+            [System.IO.File]::WriteAllText($CliShimPath, $shimBody, $Utf8NoBom)
+        } catch {}
 
         $principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 
@@ -1542,7 +1604,7 @@ function Invoke-ExeleApplyPipeline([bool]$AdultEnabled, [hashtable]$SocialCfg, [
     Sync-LockedDomainSnapshots -Silent $false -Force $ForceSync
     $counts = Apply-AuthorizedHostsState -AdultEnabled $AdultEnabled -SocialCfg $SocialCfg -Silent $false
     Enforce-BrowserDohLockdown -Silent $false
-    Install-BackgroundServices -Silent $false
+    Install-BackgroundServices -Silent $false -RefreshScript $ForceSync
 
     $sealNow   = Get-EntropySealInfo
     $stateNow  = Load-AdultState
@@ -1554,11 +1616,12 @@ function Invoke-ExeleApplyPipeline([bool]$AdultEnabled, [hashtable]$SocialCfg, [
     $watchSummary = $(if ($watchNow) { "ACTIVE (Exele-Watcher real-time self-healing daemon)" } else { "SCHEDULED (Exele-Watcher starting in background)" })
     $socSummary   = $(if ($SocialCfg.Enabled) { ("{0} / 18 categories BLOCKED ({1:N0} social hostnames)" -f $blockedCt, $counts.SocialCount) } else { "0 / 18 categories BLOCKED (Adult-Only)" })
 
-    Write-Host "`n[+] Exele Windows v9.3 Configuration Applied!" -ForegroundColor Green
+    Write-Host "`n[+] Exele Windows v9.4 Configuration Applied!" -ForegroundColor Green
     Write-Host "    Adult Content : $adultSummary"
     Write-Host "    Entropy Seal  : $sealSummary"
     Write-Host "    Hosts Watcher : $watchSummary"
     Write-Host "    Social Media  : $socSummary"
+    Write-Host "    Quick Reopen  : Press Win+R and type 'exele' anytime"
 }
 
 function Wait-ReturnToMenu {
@@ -1590,7 +1653,7 @@ try {
         Sync-LockedDomainSnapshots -Silent $true -Force $true
         [void](Apply-AuthorizedHostsState -AdultEnabled $adultState.AdultEnabled -SocialCfg $socialCfg -Silent $true)
         Enforce-BrowserDohLockdown -Silent $true
-        Install-BackgroundServices -Silent $true
+        Install-BackgroundServices -Silent $true -RefreshScript $false
         exit 0
     }
 
@@ -1661,7 +1724,7 @@ try {
         $pwdBadge   = $(if (Test-HasSocialPassword) { "PASSWORD LOCKED" } else { "SET PASSWORD ON FIRST EDIT" })
 
         Write-Host "`n==========================================================================" -ForegroundColor Cyan
-        Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9.3)" -ForegroundColor White
+        Write-Host "  Exele Windows Self-Healing Blocker & Atomic Social Locker (v9.4)" -ForegroundColor White
         Write-Host "  Adult Content Blocklist : $adultBadge" -ForegroundColor $(if ($adultState.AdultEnabled) { "Green" } else { "Yellow" })
         Write-Host "  Adult Cryptographic Seal: $sealBadge" -ForegroundColor $(if ($sealInfo.Sealed) { "Cyan" } else { "Yellow" })
         Write-Host "  Hosts Self-Healing Watch: $watchBadge" -ForegroundColor $(if ($watchBadge.StartsWith("RUNNING")) { "Green" } else { "Yellow" })
