@@ -1,5 +1,7 @@
 # Exele — Self-Healing Adult Content Blocker & Atomic Social Media Locker
 
+Exele comes from the greek, "to pull out", it's the word used by Jesus in Matthew 5:29. "If your right eye causes you to sin, ἔξελε (pronounced exele)"
+
 Exele is an open-source domain blocklist repository and standalone desktop protection suite for **Windows 10 / 11** and **Linux**. It combines continuously scraped and DNS-verified adult blocklists with an **18-category Atomic Social Media & Video Locker**, browser DNS-over-HTTPS (DoH) policy enforcement, real-time hosts self-healing, and an optional one-way **Cryptographic Entropy Seal**.
 
 ---
@@ -17,7 +19,7 @@ Exele is an open-source domain blocklist repository and standalone desktop prote
 
 ---
 
-## Windows 10 / 11 Setup (`exele.ps1` v9.4)
+## Windows 10 / 11 Setup (`exele.ps1` v9.6)
 
 ### Option A — 1-Step Launch (Recommended for Most Users)
 
@@ -160,3 +162,5 @@ Get-ScheduledTask -TaskName "Exele-*" | Select-Object TaskName, State
 ## License
 
 See `LICENSE` in this repository for licensing terms.
+
+Love the Lord your God with your whole heart, mind, and soul. Go and sin no more.
