@@ -5,12 +5,10 @@ Location: /home/jeremy/domainlist/exele_watcher.py
 Installed to: /usr/local/lib/exele/exele_watcher.py (exele-watcher.service)
 
 Watches /etc/hosts, /var/lib/exele/raw_domains.locked, and /var/lib/exele/entropy_seal.json.
-1. Holds the verified adult domain set and cryptographic seal state in RAM.
-2. Enforces ext4 kernel immutability (chattr +i) on /var/lib/exele/* and the watcher binary/script,
-   while keeping /etc/hosts unlocked (0644 root:root) so root VPN daemons (e.g. nordvpnd) never fail.
-3. Self-heals /etc/hosts within ~1 second if the Adult Blocklist section is modified, if local
-   loopback headers (127.0.0.1 localhost / 127.0.1.1 <hostname>) are missing, or if bypass IP
-   override lines are injected outside the blocklist markers.
+1. Holds the verified adult domain set and seal state in RAM.
+2. Enforces ext4 kernel immutability (chattr +i) on /var/lib/exele/*.
+3. Overwrites /etc/hosts within ~1 second if the Adult Blocklist section or outside override
+   lines are tampered with while Adult Blocking is active.
 4. Periodically pulls verified raw_domains.txt updates from GitHub without ever unblocking sealed domains.
 """
 
@@ -19,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import socket
 import subprocess
@@ -36,7 +33,6 @@ LOCKED_RAW_FILE = os.path.join(STATE_DIR, "raw_domains.locked")
 SEAL_FILE = os.path.join(STATE_DIR, "entropy_seal.json")
 SERVICE_FILE = "/etc/systemd/system/exele-watcher.service"
 INSTALLED_WATCHER_PATH = "/usr/local/lib/exele/exele_watcher.py"
-INSTALLED_WATCHER_BIN = "/usr/local/bin/exele-watcher"
 LOCAL_REPO_RAW = "/home/jeremy/domainlist/raw_domains.txt"
 
 START_MARKER = "# >>> ADULT BLOCKLIST START >>>"
@@ -46,10 +42,9 @@ SOCIAL_END_MARKER = "# <<< SOCIAL MEDIA BLOCKLIST END <<<"
 
 POLL_INTERVAL_SECONDS = 1.0
 FULL_HASH_CHECK_SECONDS = 5.0
-GITHUB_SYNC_INTERVAL_SECONDS = 6 * 3600  # Every 6 hours
+GITHUB_SYNC_INTERVAL_SECONDS = 6 * 3600
 MIN_VALID_GITHUB_DOMAINS = 5000
 
-SINKHOLE_IPS = {"0.0.0.0", "::", "::0"}
 DOMAIN_REGEX = re.compile(r"\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 
 SAFE_WHITELIST = {
@@ -96,16 +91,6 @@ def _handle_stop(signum, frame):
     _RUNNING = False
 
 
-def get_machine_hostname() -> str:
-    try:
-        h = socket.gethostname().strip()
-        if h and h != "localhost":
-            return h
-    except Exception:
-        pass
-    return ""
-
-
 def set_immutable(filepath: str, immutable: bool):
     if not os.path.exists(filepath):
         return
@@ -128,15 +113,21 @@ def atomic_write_protected(filepath: str, content: str, mode: int = 0o600, keep_
     tmp_path = f"{filepath}.watcher.tmp"
     set_immutable(filepath, False)
     set_immutable(tmp_path, False)
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        f.write(content)
-        f.flush()
-        os.fsync(f.fileno())
-    os.chown(tmp_path, 0, 0)
-    os.chmod(tmp_path, mode)
-    os.replace(tmp_path, filepath)
-    if keep_immutable:
-        set_immutable(filepath, True)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, filepath)
+        if keep_immutable:
+            set_immutable(filepath, True)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
 
 
 def flush_dns_cache():
@@ -144,7 +135,6 @@ def flush_dns_cache():
         subprocess.run(
             ["resolvectl", "flush-caches"],
             check=False,
-            timeout=3,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -182,14 +172,14 @@ def parse_domain_text(text: str) -> set[str]:
     return out
 
 
-def fetch_github_raw_domains() -> set[str] | None:
+def fetch_github_raw_domains(timeout: float = 15.0) -> set[str] | None:
     req = urllib.request.Request(
         RAW_DOMAINS_URL,
         headers={"User-Agent": "Exele-Watcher-Daemon/3.1"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            if resp.status == 200:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) == 200:
                 raw_text = resp.read().decode("utf-8", errors="ignore")
                 parsed = parse_domain_text(raw_text)
                 if len(parsed) >= MIN_VALID_GITHUB_DOMAINS:
@@ -199,12 +189,16 @@ def fetch_github_raw_domains() -> set[str] | None:
     return None
 
 
-def render_adult_hosts_block(base_domains: set[str]) -> tuple[str, str, set[str]]:
+def build_expanded_adult_hostnames(base_domains: set[str]) -> set[str]:
     hostnames = set()
     for d in base_domains:
         hostnames.add(d)
         hostnames.add(f"www.{d}")
-    sorted_hosts = sorted(hostnames)
+    return hostnames
+
+
+def render_adult_hosts_block(base_domains: set[str]) -> tuple[str, str]:
+    sorted_hosts = sorted(build_expanded_adult_hostnames(base_domains))
     lines = [START_MARKER]
     chunk_size = 9
     for i in range(0, len(sorted_hosts), chunk_size):
@@ -213,142 +207,99 @@ def render_adult_hosts_block(base_domains: set[str]) -> tuple[str, str, set[str]
     lines.append(END_MARKER)
     block_str = "\n".join(lines)
     digest = hashlib.sha256(block_str.encode("utf-8")).hexdigest()
-    return block_str, digest, hostnames
+    return block_str, digest
 
 
-def extract_marked_section(hosts_text: str, start_m: str, end_m: str) -> str | None:
-    s_idx = hosts_text.find(start_m)
-    e_idx = hosts_text.find(end_m)
+def extract_adult_block_from_hosts(hosts_text: str) -> str | None:
+    s_idx = hosts_text.find(START_MARKER)
+    e_idx = hosts_text.find(END_MARKER)
     if s_idx == -1 or e_idx == -1 or e_idx < s_idx:
         return None
-    return hosts_text[s_idx:e_idx + len(end_m)]
+    return hosts_text[s_idx:e_idx + len(END_MARKER)]
 
 
-def remove_marked_section(hosts_text: str, start_m: str, end_m: str) -> str:
-    s_idx = hosts_text.find(start_m)
-    e_idx = hosts_text.find(end_m)
-    if s_idx != -1 and e_idx != -1 and e_idx > s_idx:
-        before = hosts_text[:s_idx].rstrip()
-        after = hosts_text[e_idx + len(end_m):].lstrip("\r\n")
-        if before and after:
-            return f"{before}\n\n{after}"
-        return before or after
-    return hosts_text
+def strip_marker_block(hosts_text: str, start_m: str, end_m: str) -> str:
+    text = hosts_text
+    while True:
+        s_idx = text.find(start_m)
+        if s_idx == -1:
+            break
+        e_idx = text.find(end_m, s_idx + len(start_m))
+        if e_idx == -1:
+            text = text[:s_idx]
+            break
+        after_end = e_idx + len(end_m)
+        while after_end < len(text) and text[after_end] in ("\r", "\n"):
+            after_end += 1
+        text = text[:s_idx] + text[after_end:]
+    return text
 
 
-def inspect_outside_lines(hosts_text: str, protected_hosts: set[str], machine_host: str) -> tuple[bool, bool]:
-    """
-    Scans ONLY the small set of lines outside the Adult and Social blocklist sections.
-    Returns (has_loopback_headers, has_bypass_override).
-    """
-    outside = remove_marked_section(hosts_text, START_MARKER, END_MARKER)
-    outside = remove_marked_section(outside, SOCIAL_START_MARKER, SOCIAL_END_MARKER)
+def sanitize_outside_hosts(hosts_text: str, protected_hosts: set[str]) -> tuple[str, bool]:
+    outside = strip_marker_block(hosts_text, START_MARKER, END_MARKER)
+    outside = strip_marker_block(outside, SOCIAL_START_MARKER, SOCIAL_END_MARKER)
 
-    has_localhost = False
-    has_machine = (not machine_host)
-    has_bypass = False
-    machine_lower = machine_host.lower()
+    cleaned_lines: list[str] = []
+    changed = False
+    has_loopback = False
+    has_host_loopback = False
+    hostname_short = socket.gethostname().split(".")[0].strip()
 
-    for raw_line in outside.splitlines():
-        body = raw_line.split("#", 1)[0].strip()
-        if not body:
+    for line in outside.splitlines():
+        raw = line.strip()
+        if not raw or raw.startswith("#"):
+            cleaned_lines.append(line)
             continue
-        parts = body.split()
-        if len(parts) < 2:
-            continue
-        ip_tok = parts[0]
-        names_lower = [tok.lower() for tok in parts[1:]]
-
-        if ip_tok == "127.0.0.1" and "localhost" in names_lower:
-            has_localhost = True
-        if machine_lower and ip_tok in ("127.0.1.1", "127.0.0.1") and machine_lower in names_lower:
-            has_machine = True
-
-        if ip_tok not in SINKHOLE_IPS and protected_hosts:
-            for name in names_lower:
-                if name in protected_hosts:
-                    has_bypass = True
-                    break
-
-    return (has_localhost and has_machine), has_bypass
-
-
-def sanitize_base_hosts(outside_text: str, protected_hosts: set[str], machine_host: str) -> str:
-    """
-    Strips any unauthorized IP-override lines for protected domains and guarantees
-    127.0.0.1 localhost and 127.0.1.1 <machine_host> sit at the top of /etc/hosts.
-    """
-    cleaned_lines = []
-    has_localhost = False
-    has_machine = (not machine_host)
-    machine_lower = machine_host.lower()
-
-    for raw_line in outside_text.splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            cleaned_lines.append(raw_line)
-            continue
-
-        code_part, *comment_part = raw_line.split("#", 1)
-        tokens = code_part.split()
-        if len(tokens) < 2:
-            cleaned_lines.append(raw_line)
-            continue
-
-        ip_tok = tokens[0]
-        host_toks = tokens[1:]
-
-        if ip_tok not in SINKHOLE_IPS and protected_hosts:
-            kept_toks = [t for t in host_toks if t.lower() not in protected_hosts]
-            if not kept_toks:
+        parts = raw.split()
+        if len(parts) >= 2:
+            ip_tok = parts[0]
+            tokens = [t.lower().rstrip(".") for t in parts[1:] if not t.startswith("#")]
+            if ip_tok == "127.0.0.1" and "localhost" in tokens:
+                has_loopback = True
+            if hostname_short and ip_tok in ("127.0.1.1", "127.0.0.1") and hostname_short.lower() in tokens:
+                has_host_loopback = True
+            if any(t in protected_hosts for t in tokens):
+                if ip_tok == "0.0.0.0":
+                    changed = True
+                    continue
+                remaining = [t for t in tokens if t not in protected_hosts]
+                changed = True
+                if not remaining:
+                    continue
+                cleaned_lines.append(f"{ip_tok}\t" + " ".join(remaining))
                 continue
-            if len(kept_toks) != len(host_toks):
-                suffix = f" #{comment_part[0]}" if comment_part else ""
-                raw_line = f"{ip_tok}\t{' '.join(kept_toks)}{suffix}"
-                host_toks = kept_toks
+        cleaned_lines.append(line)
 
-        lower_toks = [t.lower() for t in host_toks]
-        if ip_tok == "127.0.0.1" and "localhost" in lower_toks:
-            has_localhost = True
-        if machine_lower and ip_tok in ("127.0.1.1", "127.0.0.1") and machine_lower in lower_toks:
-            has_machine = True
+    if not has_loopback:
+        cleaned_lines.insert(0, "127.0.0.1\tlocalhost")
+        changed = True
+    if hostname_short and not has_host_loopback:
+        insert_idx = 1 if cleaned_lines and "127.0.0.1" in cleaned_lines[0] else 0
+        cleaned_lines.insert(insert_idx, f"127.0.1.1\t{hostname_short}")
+        changed = True
 
-        cleaned_lines.append(raw_line)
-
-    prepend = []
-    if not has_localhost:
-        prepend.append("127.0.0.1\tlocalhost")
-    if not has_machine and machine_host:
-        prepend.append(f"127.0.1.1\t{machine_host}")
-
-    if not cleaned_lines and prepend:
-        prepend.extend([
-            "",
-            "# The following lines are desirable for IPv6 capable hosts",
-            "::1\tip6-localhost ip6-loopback",
-            "fe00::0\tip6-localnet",
-            "ff00::0\tip6-mcastprefix",
-            "ff02::1\tip6-allnodes",
-            "ff02::2\tip6-allrouters",
-        ])
-
-    merged_lines = (prepend + cleaned_lines) if prepend else cleaned_lines
-    return "\n".join(merged_lines).strip()
+    result = "\n".join(cleaned_lines).strip()
+    return (f"{result}\n" if result else ""), changed
 
 
-def rebuild_hosts_with_adult_block(
-    hosts_text: str,
-    adult_block_str: str,
-    protected_hosts: set[str],
-    machine_host: str,
-) -> str:
-    social_sec = extract_marked_section(hosts_text, SOCIAL_START_MARKER, SOCIAL_END_MARKER)
-    outside = remove_marked_section(hosts_text, START_MARKER, END_MARKER)
-    outside = remove_marked_section(outside, SOCIAL_START_MARKER, SOCIAL_END_MARKER)
-    clean_base = sanitize_base_hosts(outside, protected_hosts, machine_host)
-
-    sections = [s for s in (clean_base, adult_block_str, social_sec) if s]
-    return "\n\n".join(sections).rstrip() + "\n"
+def inject_adult_block(hosts_text: str, adult_block_str: str, protected_hosts: set[str]) -> str:
+    sanitized_base, _ = sanitize_outside_hosts(hosts_text, protected_hosts)
+    s_idx = sanitized_base.find(START_MARKER)
+    e_idx = sanitized_base.find(END_MARKER)
+    if s_idx != -1 and e_idx != -1 and e_idx > s_idx:
+        before = sanitized_base[:s_idx].rstrip()
+        after = sanitized_base[e_idx + len(END_MARKER):].lstrip("\r\n")
+        if before:
+            merged = f"{before}\n\n{adult_block_str}\n"
+        else:
+            merged = f"{adult_block_str}\n"
+        if after:
+            merged += f"\n{after.rstrip()}\n"
+        return merged
+    cleaned = sanitized_base.rstrip()
+    if not cleaned:
+        cleaned = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback"
+    return f"{cleaned}\n\n{adult_block_str}\n"
 
 
 def read_seal_disk() -> dict:
@@ -400,7 +351,7 @@ def bootstrap_locked_domains() -> set[str]:
 
     if os.path.exists(HOSTS_PATH):
         with open(HOSTS_PATH, "r", encoding="utf-8", errors="ignore") as f:
-            block = extract_marked_section(f.read(), START_MARKER, END_MARKER)
+            block = extract_adult_block_from_hosts(f.read())
             if block:
                 recovered = set()
                 for line in block.splitlines():
@@ -426,10 +377,6 @@ def run_watcher_loop(run_once: bool = False):
     signal.signal(signal.SIGINT, _handle_stop)
 
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    # Clear any legacy ext4 +i flag on /etc/hosts so nordvpnd and system daemons never error out
-    set_immutable(HOSTS_PATH, False)
-
-    machine_host = get_machine_hostname()
     ram_seal = read_seal_disk()
     in_ram_sealed = bool(ram_seal.get("sealed", False))
     if in_ram_sealed:
@@ -439,8 +386,9 @@ def run_watcher_loop(run_once: bool = False):
     if not in_ram_domains:
         print("[!] Warning: No adult domains available yet; waiting for network sync...")
 
-    adult_block_str, expected_adult_sha256, protected_hosts = (
-        render_adult_hosts_block(in_ram_domains) if in_ram_domains else ("", "", set())
+    protected_adult_hosts = build_expanded_adult_hostnames(in_ram_domains) if in_ram_domains else set()
+    adult_block_str, expected_adult_sha256 = (
+        render_adult_hosts_block(in_ram_domains) if in_ram_domains else ("", "")
     )
     locked_raw_disk_text = "\n".join(sorted(in_ram_domains)) + "\n" if in_ram_domains else ""
     locked_raw_sha256 = hashlib.sha256(locked_raw_disk_text.encode("utf-8")).hexdigest() if locked_raw_disk_text else ""
@@ -450,14 +398,13 @@ def run_watcher_loop(run_once: bool = False):
     last_github_sync_ts = time.monotonic()
 
     print(
-        f"[*] Exele Watcher active | Domains in RAM: {len(in_ram_domains):,} | "
-        f"Sealed: {in_ram_sealed} | /etc/hosts mode: 0644 self-healing (VPN-safe)"
+        f"[+] Exele Watcher active | Domains in RAM: {len(in_ram_domains):,} | "
+        f"Entropy Sealed: {in_ram_sealed}"
     )
 
     while _RUNNING:
         now_mono = time.monotonic()
 
-        # 1. Verify / enforce Entropy Seal state
         disk_seal = read_seal_disk()
         if in_ram_sealed:
             if (
@@ -465,65 +412,62 @@ def run_watcher_loop(run_once: bool = False):
                 or not disk_seal.get("adult_enabled", True)
                 or disk_seal.get("commitment_sha256") != ram_seal.get("commitment_sha256")
             ):
+                print("[!] Tamper detected on entropy_seal.json! Restoring permanent seal from RAM...")
                 ram_seal["sealed"] = True
                 ram_seal["adult_enabled"] = True
                 atomic_write_protected(SEAL_FILE, json.dumps(ram_seal, indent=2), mode=0o600, keep_immutable=True)
-            else:
-                set_immutable(SEAL_FILE, True)
             adult_enabled = True
         else:
             if disk_seal.get("sealed", False):
                 in_ram_sealed = True
                 ram_seal = dict(disk_seal)
                 ram_seal["adult_enabled"] = True
-                atomic_write_protected(SEAL_FILE, json.dumps(ram_seal, indent=2), mode=0o600, keep_immutable=True)
                 adult_enabled = True
+                atomic_write_protected(SEAL_FILE, json.dumps(ram_seal, indent=2), mode=0o600, keep_immutable=True)
+                print("[+] Permanent Cryptographic Entropy Seal engaged and locked into RAM!")
             else:
                 ram_seal = dict(disk_seal)
-                adult_enabled = bool(disk_seal.get("adult_enabled", True))
-                set_immutable(SEAL_FILE, True)
+                adult_enabled = bool(ram_seal.get("adult_enabled", True))
 
-        # 2. Periodic GitHub raw_domains.txt refresh
-        retry_empty = (not in_ram_domains) and (now_mono - last_github_sync_ts >= 60.0)
-        due_sync = (now_mono - last_github_sync_ts >= GITHUB_SYNC_INTERVAL_SECONDS)
-        if retry_empty or due_sync:
+        if (not in_ram_domains) or (now_mono - last_github_sync_ts >= GITHUB_SYNC_INTERVAL_SECONDS):
             last_github_sync_ts = now_mono
-            gh_doms = fetch_github_raw_domains()
-            if gh_doms:
-                merged = (in_ram_domains | gh_doms) if in_ram_sealed else gh_doms
-                if merged != in_ram_domains:
-                    in_ram_domains = merged
-                    adult_block_str, expected_adult_sha256, protected_hosts = render_adult_hosts_block(in_ram_domains)
-                    locked_raw_disk_text = "\n".join(sorted(in_ram_domains)) + "\n"
-                    locked_raw_sha256 = hashlib.sha256(locked_raw_disk_text.encode("utf-8")).hexdigest()
-                    atomic_write_protected(LOCKED_RAW_FILE, locked_raw_disk_text, mode=0o600, keep_immutable=True)
-                    last_hosts_stat = None
+            gh_domains = fetch_github_raw_domains()
+            if gh_domains and gh_domains != in_ram_domains:
+                in_ram_domains = gh_domains
+                protected_adult_hosts = build_expanded_adult_hostnames(in_ram_domains)
+                adult_block_str, expected_adult_sha256 = render_adult_hosts_block(in_ram_domains)
+                locked_raw_disk_text = "\n".join(sorted(in_ram_domains)) + "\n"
+                locked_raw_sha256 = hashlib.sha256(locked_raw_disk_text.encode("utf-8")).hexdigest()
+                atomic_write_protected(LOCKED_RAW_FILE, locked_raw_disk_text, mode=0o600, keep_immutable=True)
+                last_hosts_stat = None
+                print(f"[+] Synced {len(in_ram_domains):,} verified domains from GitHub into locked store.")
 
-        # 3. Guard /var/lib/exele/raw_domains.locked against tampering or sync updates
-        if locked_raw_sha256:
+        if in_ram_domains:
             if not os.path.exists(LOCKED_RAW_FILE):
+                print("[!] raw_domains.locked missing! Restoring from RAM...")
                 atomic_write_protected(LOCKED_RAW_FILE, locked_raw_disk_text, mode=0o600, keep_immutable=True)
             else:
                 try:
                     with open(LOCKED_RAW_FILE, "r", encoding="utf-8", errors="ignore") as f:
-                        disk_raw_text = f.read()
-                    disk_sha = hashlib.sha256(disk_raw_text.encode("utf-8")).hexdigest()
+                        disk_raw = f.read()
+                    disk_sha = hashlib.sha256(disk_raw.encode("utf-8")).hexdigest()
                     if disk_sha != locked_raw_sha256:
-                        disk_doms = parse_domain_text(disk_raw_text)
+                        disk_doms = parse_domain_text(disk_raw)
                         if in_ram_sealed:
                             merged = in_ram_domains | disk_doms
                             if merged != in_ram_domains:
                                 in_ram_domains = merged
-                                adult_block_str, expected_adult_sha256, protected_hosts = render_adult_hosts_block(in_ram_domains)
+                                protected_adult_hosts = build_expanded_adult_hostnames(in_ram_domains)
+                                adult_block_str, expected_adult_sha256 = render_adult_hosts_block(in_ram_domains)
                                 locked_raw_disk_text = "\n".join(sorted(in_ram_domains)) + "\n"
                                 locked_raw_sha256 = hashlib.sha256(locked_raw_disk_text.encode("utf-8")).hexdigest()
                                 last_hosts_stat = None
                             atomic_write_protected(LOCKED_RAW_FILE, locked_raw_disk_text, mode=0o600, keep_immutable=True)
                         else:
-                            # Unsealed mode (e.g., Maintainer Worker pruning dead domains)
                             if disk_doms:
                                 in_ram_domains = disk_doms
-                                adult_block_str, expected_adult_sha256, protected_hosts = render_adult_hosts_block(in_ram_domains)
+                                protected_adult_hosts = build_expanded_adult_hostnames(in_ram_domains)
+                                adult_block_str, expected_adult_sha256 = render_adult_hosts_block(in_ram_domains)
                                 locked_raw_disk_text = "\n".join(sorted(in_ram_domains)) + "\n"
                                 locked_raw_sha256 = hashlib.sha256(locked_raw_disk_text.encode("utf-8")).hexdigest()
                                 atomic_write_protected(LOCKED_RAW_FILE, locked_raw_disk_text, mode=0o600, keep_immutable=True)
@@ -533,7 +477,6 @@ def run_watcher_loop(run_once: bool = False):
                 except Exception:
                     pass
 
-        # 4. Enforce Adult Blocklist, Loopback Headers & Anti-Bypass Rules in /etc/hosts
         if adult_enabled and expected_adult_sha256:
             need_verify = (now_mono - last_full_check_ts >= FULL_HASH_CHECK_SECONDS)
             try:
@@ -555,22 +498,17 @@ def run_watcher_loop(run_once: bool = False):
                     except Exception:
                         current_hosts = ""
 
-                extracted = extract_marked_section(current_hosts, START_MARKER, END_MARKER)
+                extracted = extract_adult_block_from_hosts(current_hosts)
                 actual_sha = (
                     hashlib.sha256(extracted.encode("utf-8")).hexdigest()
                     if extracted is not None
                     else ""
                 )
-                has_headers, has_bypass = inspect_outside_lines(current_hosts, protected_hosts, machine_host)
+                _, outside_dirty = sanitize_outside_hosts(current_hosts, protected_adult_hosts)
 
-                if actual_sha != expected_adult_sha256 or not has_headers or has_bypass:
-                    print("[!] /etc/hosts drift or bypass detected! Rebuilding self-healing Adult Blocklist...")
-                    restored_hosts = rebuild_hosts_with_adult_block(
-                        current_hosts,
-                        adult_block_str,
-                        protected_hosts,
-                        machine_host,
-                    )
+                if actual_sha != expected_adult_sha256 or outside_dirty:
+                    print("[!] Unauthorized /etc/hosts change or override detected! Rebuilding locked Adult Blocklist...")
+                    restored_hosts = inject_adult_block(current_hosts, adult_block_str, protected_adult_hosts)
                     atomic_write_protected(HOSTS_PATH, restored_hosts, mode=0o644, keep_immutable=False)
                     flush_dns_cache()
                     try:
@@ -593,23 +531,14 @@ def install_systemd_service(exec_command: str | None = None):
         sys.exit(1)
 
     if exec_command is None:
-        if getattr(sys, "frozen", False):
-            src_bin = os.path.abspath(sys.executable)
-            if src_bin != INSTALLED_WATCHER_BIN and os.path.exists(src_bin):
-                set_immutable(INSTALLED_WATCHER_BIN, False)
-                shutil.copy2(src_bin, INSTALLED_WATCHER_BIN)
-                os.chmod(INSTALLED_WATCHER_BIN, 0o755)
-                set_immutable(INSTALLED_WATCHER_BIN, True)
-            exec_command = INSTALLED_WATCHER_BIN
-        else:
-            os.makedirs(os.path.dirname(INSTALLED_WATCHER_PATH), exist_ok=True)
-            src = os.path.abspath(__file__)
-            if src != INSTALLED_WATCHER_PATH and os.path.exists(src):
-                set_immutable(INSTALLED_WATCHER_PATH, False)
-                with open(src, "r", encoding="utf-8") as fin:
-                    body = fin.read()
-                atomic_write_protected(INSTALLED_WATCHER_PATH, body, mode=0o700, keep_immutable=True)
-            exec_command = f"/usr/bin/python3 {INSTALLED_WATCHER_PATH}"
+        os.makedirs(os.path.dirname(INSTALLED_WATCHER_PATH), exist_ok=True)
+        src = os.path.abspath(__file__)
+        if src != INSTALLED_WATCHER_PATH and os.path.exists(src):
+            set_immutable(INSTALLED_WATCHER_PATH, False)
+            with open(src, "r", encoding="utf-8") as fin:
+                body = fin.read()
+            atomic_write_protected(INSTALLED_WATCHER_PATH, body, mode=0o700, keep_immutable=True)
+        exec_command = f"{sys.executable} {INSTALLED_WATCHER_PATH}"
 
     unit_text = (
         "[Unit]\n"

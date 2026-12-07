@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-Exele Standalone Linux Client (v3.1 - VPN-Safe Self-Healing & NSS RAM Cache)
+Exele Standalone Linux Client (v3.1)
 Repository: https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list
 
 Features:
 1. Verified Adult Content Blocklist (raw_domains.txt only — zero mirror bloat).
-2. Cryptographic Entropy Vault Seal + Self-Healing /etc/hosts Watcher Daemon (exele-watcher.service).
+2. Cryptographic Entropy Vault Seal + Tamper-Proof /etc/hosts Watcher Daemon (exele-watcher.service).
 3. Password-Protected Atomic Social Media & Video Blocker (Categories 1-18, all blocked by default;
    type comma-separated numbers to turn sections off/toggle).
 4. Browser DNS-over-HTTPS (DoH) Policy Lockdown (Firefox, Chrome, Chromium, Brave, Edge).
-5. Automatic systemd-resolved NSS RAM cache wiring so large /etc/hosts lists resolve in memory.
 """
 
 import argparse
@@ -36,19 +35,15 @@ SOCIAL_DOMAINS_URL = f"{GITHUB_RAW_BASE}/social_media_domains.txt"
 WATCHER_URL = f"{GITHUB_RAW_BASE}/exele_watcher.py"
 
 HOSTS_PATH = "/etc/hosts"
-NSSWITCH_PATH = "/etc/nsswitch.conf"
 INSTALL_BIN_PATH = "/usr/local/bin/exele"
-INSTALLED_WATCHER_BIN = "/usr/local/bin/exele-watcher"
 INSTALLED_WATCHER_PATH = "/usr/local/lib/exele/exele_watcher.py"
 SERVICE_FILE = "/etc/systemd/system/exele-watcher.service"
 STATE_DIR = "/var/lib/exele"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 LOCKED_RAW_FILE = os.path.join(STATE_DIR, "raw_domains.locked")
-LOCKED_SOCIAL_FILE = os.path.join(STATE_DIR, "social_media_domains.locked")
 SEAL_FILE = os.path.join(STATE_DIR, "entropy_seal.json")
 SETTINGS_AUTH_FILE = os.path.join(STATE_DIR, "settings_auth.json")
 CRON_FILE = "/etc/cron.d/exele-autoupdate"
-LOCAL_REPO_DIR = "/home/jeremy/domainlist"
 
 START_MARKER = "# >>> ADULT BLOCKLIST START >>>"
 END_MARKER = "# <<< ADULT BLOCKLIST END <<<"
@@ -59,8 +54,8 @@ REQUIRED_ENTROPY_SAMPLES = 120
 SEAL_PBKDF2_ITERATIONS = 150_000
 PASSWORD_PBKDF2_ITERATIONS = 120_000
 MIN_VALID_ADULT_DOMAINS = 5000
+MIN_VALID_SOCIAL_DOMAINS = 50
 
-SINKHOLE_IPS = {"0.0.0.0", "::", "::0"}
 DOMAIN_REGEX = re.compile(r"\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 
 CYAN = "\033[96m"
@@ -106,20 +101,22 @@ SAFE_WHITELIST = {
     "zoosk.com", "localhost",
 }
 
-# 18 Atomic Social Media & Video Categories (1-to-1 parity with Android & Windows)
+# Exact 1-18 Atomic Social Media & Video Categories (100% parity with Exele APK)
 SOCIAL_PLATFORMS = [
     {
         "num": 1,
         "id": "youtube",
         "title": "YouTube",
-        "subtitle": "YouTube, YT Music, YT Kids, Invidious & Piped",
+        "subtitle": "YouTube, YT Music, YT Kids, youtu.be, Invidious & Piped",
         "domains": [
-            "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com",
-            "youtube-nocookie.com", "youtubei.googleapis.com", "yt3.ggpht.com",
-            "music.youtube.com", "kids.youtube.com", "studio.youtube.com",
-            "tv.youtube.com", "youtubekids.com", "withyoutube.com",
-            "invidious.io", "yewtu.be", "inv.nadeko.net", "invidious.nerdvpn.de",
-            "piped.video", "pipedapi.kavin.rocks", "piped.kavin.rocks",
+            "youtube.com", "m.youtube.com", "music.youtube.com", "gaming.youtube.com",
+            "tv.youtube.com", "kids.youtube.com", "studio.youtube.com", "accounts.youtube.com",
+            "youtu.be", "yt.be", "ytimg.com", "i.ytimg.com", "s.ytimg.com", "googlevideo.com",
+            "youtube-nocookie.com", "youtubei.googleapis.com", "youtubekids.com",
+            "youtubeeducation.com", "withyoutube.com", "invidious.io", "yewtu.be",
+            "inv.nadeko.net", "invidious.nerdvpn.de", "invidious.flokinet.to",
+            "invidious.privacyredirect.com", "piped.video", "pipedapi.kavin.rocks",
+            "piped.kavin.rocks",
         ],
     },
     {
@@ -128,19 +125,21 @@ SOCIAL_PLATFORMS = [
         "title": "Instagram",
         "subtitle": "instagram.com, cdninstagram.com & ig.me",
         "domains": [
-            "instagram.com", "cdninstagram.com", "ig.me", "instagr.am",
-            "i.instagram.com", "graph.instagram.com", "accountscenter.instagram.com",
+            "instagram.com", "i.instagram.com", "m.instagram.com", "graph.instagram.com",
+            "cdninstagram.com", "ig.me", "instagr.am", "igsonar.com",
         ],
     },
     {
         "num": 3,
         "id": "facebook",
         "title": "Facebook",
-        "subtitle": "facebook.com, fb.watch, fbcdn.net & Meta",
+        "subtitle": "facebook.com, fb.com, fb.watch & Meta",
         "domains": [
-            "facebook.com", "fb.com", "fb.watch", "fb.me", "fbcdn.net",
-            "fbsbx.com", "facebook.net", "connect.facebook.net",
-            "graph.facebook.com", "web.facebook.com", "mbasic.facebook.com",
+            "facebook.com", "m.facebook.com", "web.facebook.com", "touch.facebook.com",
+            "mbasic.facebook.com", "upload.facebook.com", "graph.facebook.com",
+            "connect.facebook.net", "fb.com", "fb.me", "fb.gg", "fb.watch", "fbcdn.net",
+            "fbsbx.com", "fbinfra.net", "fbpigeon.com", "facebook-hardware.com",
+            "meta.com", "oculus.com", "workplace.com",
         ],
     },
     {
@@ -148,18 +147,16 @@ SOCIAL_PLATFORMS = [
         "id": "threads",
         "title": "Threads",
         "subtitle": "threads.net & threads.com",
-        "domains": [
-            "threads.net", "threads.com",
-        ],
+        "domains": ["threads.net", "threads.com"],
     },
     {
         "num": 5,
         "id": "whatsapp_messenger",
         "title": "WhatsApp & Messenger",
-        "subtitle": "whatsapp.com, messenger.com, wa.me & m.me",
+        "subtitle": "WhatsApp, FB Messenger, wa.me & m.me",
         "domains": [
-            "whatsapp.com", "web.whatsapp.com", "whatsapp.net", "wa.me",
-            "messenger.com", "m.me",
+            "whatsapp.com", "web.whatsapp.com", "api.whatsapp.com", "chat.whatsapp.com",
+            "whatsapp.net", "wa.me", "messenger.com", "m.me", "nbabot.net",
         ],
     },
     {
@@ -168,21 +165,29 @@ SOCIAL_PLATFORMS = [
         "title": "TikTok, Lemon8 & CapCut",
         "subtitle": "tiktok.com, Douyin, Lemon8 & CapCut",
         "domains": [
-            "tiktok.com", "vm.tiktok.com", "vt.tiktok.com", "tiktokcdn.com",
-            "tiktokv.com", "tiktokcdn-us.com", "musical.ly", "douyin.com",
-            "lemon8-app.com", "capcut.com", "byteoversea.com", "ibytedtos.com",
+            "tiktok.com", "m.tiktok.com", "vt.tiktok.com", "vm.tiktok.com",
+            "ads.tiktok.com", "analytics.tiktok.com", "live.tiktok.com", "tiktokv.com",
+            "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokw.us",
+            "ttwstatic.com", "musical.ly", "muscdn.com", "musemuse.cn", "byteoversea.com",
+            "ibytedtos.com", "ibyteimg.com", "ipstatp.com", "sgsnssdk.com", "snssdk.com",
+            "amemv.com", "toutiao.com", "douyin.com", "iesdouyin.com",
+            "lemon8-app.com", "capcut.com",
         ],
     },
     {
         "num": 7,
         "id": "twitter_x",
-        "title": "X / Twitter",
+        "title": "X (Twitter)",
         "subtitle": "x.com, twitter.com, t.co & Nitter mirrors",
         "domains": [
-            "x.com", "twitter.com", "t.co", "twimg.com", "twttr.com",
-            "mobile.twitter.com", "mobile.x.com", "api.twitter.com", "api.x.com",
-            "tweetdeck.twitter.com", "pro.x.com", "periscope.tv", "pscp.tv",
-            "nitter.net", "nitter.poast.org", "nitter.privacydev.net", "xcancel.com",
+            "x.com", "api.x.com", "mobile.x.com", "pro.x.com", "twitter.com",
+            "mobile.twitter.com", "api.twitter.com", "upload.twitter.com",
+            "tweetdeck.twitter.com", "ads.twitter.com", "analytics.twitter.com",
+            "t.co", "x.co", "twimg.com", "pbs.twimg.com", "video.twimg.com",
+            "abs.twimg.com", "twttr.com", "twttr.net", "tweetdeck.com",
+            "periscope.tv", "pscp.tv", "vine.co", "nitter.net", "nitter.poast.org",
+            "nitter.privacydev.net", "nitter.cz", "nitter.unixfox.eu",
+            "nitter.1d4.us", "nitter.kavin.rocks", "xcancel.com",
         ],
     },
     {
@@ -191,20 +196,25 @@ SOCIAL_PLATFORMS = [
         "title": "Reddit",
         "subtitle": "reddit.com, redd.it, Redlib & Teddit",
         "domains": [
-            "reddit.com", "old.reddit.com", "new.reddit.com", "sh.reddit.com",
-            "redd.it", "redditmedia.com", "redditstatic.com", "redd.tube",
-            "v.redd.it", "i.redd.it", "out.reddit.com", "gateway.reddit.com",
-            "redlib.catsarch.com", "redlib.perennialte.ch", "teddit.net", "libreddit.de",
+            "reddit.com", "old.reddit.com", "new.reddit.com", "np.reddit.com",
+            "sh.reddit.com", "i.reddit.com", "m.reddit.com", "gateway.reddit.com",
+            "oauth.reddit.com", "gql.reddit.com", "redd.it", "i.redd.it", "v.redd.it",
+            "preview.redd.it", "external-preview.redd.it", "redditmedia.com",
+            "redditstatic.com", "redditinc.com", "redditblog.com", "teddit.net",
+            "libreddit.it", "redlib.catsarch.com", "redlib.perennialte.ch",
         ],
     },
     {
         "num": 9,
         "id": "snapchat",
         "title": "Snapchat",
-        "subtitle": "snapchat.com, sc-cdn.net & Bitmoji",
+        "subtitle": "snapchat.com & Bitmoji",
         "domains": [
-            "snapchat.com", "web.snapchat.com", "sc-cdn.net", "snap.com",
-            "snapkit.com", "bitmoji.com", "t.snapchat.com",
+            "snapchat.com", "web.snapchat.com", "accounts.snapchat.com",
+            "map.snapchat.com", "story.snapchat.com", "spotlight.snapchat.com",
+            "forbusiness.snapchat.com", "snap.com", "sc-cdn.net", "sc-gw.com",
+            "sc-jpl.com", "sc-prod.net", "sc-static.net", "snap-dev.net",
+            "snapkit.com", "bitmoji.com", "addlive.io",
         ],
     },
     {
@@ -213,9 +223,12 @@ SOCIAL_PLATFORMS = [
         "title": "Discord",
         "subtitle": "discord.com, discordapp.com & discord.gg",
         "domains": [
-            "discord.com", "discordapp.com", "discordapp.net", "discord.gg",
-            "discord.media", "discordcdn.com", "discordstatus.com",
-            "ptb.discord.com", "canary.discord.com",
+            "discord.com", "ptb.discord.com", "canary.discord.com", "status.discord.com",
+            "support.discord.com", "blog.discord.com", "discordapp.com",
+            "cdn.discordapp.com", "media.discordapp.net", "images-ext-1.discordapp.net",
+            "images-ext-2.discordapp.net", "discordapp.net", "discord.gg", "discord.new",
+            "discord.gift", "discord.gifts", "discord.media", "discord.co",
+            "discordcdn.com", "discordstatus.com", "hammerandchisel.ssl.fastly.net",
         ],
     },
     {
@@ -224,10 +237,14 @@ SOCIAL_PLATFORMS = [
         "title": "Twitch, Kick & Live Streams",
         "subtitle": "Twitch, Kick, Bigo Live, Trovo & DLive",
         "domains": [
-            "twitch.tv", "jtvnw.net", "ttvnw.net", "twitchcdn.net",
-            "clips.twitch.tv", "gql.twitch.tv", "kick.com", "bigo.tv",
-            "trovo.live", "dlive.tv", "afreecatv.com", "sooplive.co.kr",
-            "younow.com", "streamlabs.com",
+            "twitch.tv", "m.twitch.tv", "clips.twitch.tv", "player.twitch.tv",
+            "dashboard.twitch.tv", "gql.twitch.tv", "passport.twitch.tv", "ttvnw.net",
+            "static-cdn.jtvnw.net", "jtvnw.net", "twitchcdn.net", "twitchsvc.net",
+            "justin.tv", "ext-twitch.tv", "kick.com", "streamlabs.com",
+            "streamelements.com", "trovo.live", "dlive.tv", "bigo.tv", "bigolive.tv",
+            "likee.video", "younow.com", "afreecatv.com", "sooplive.co.kr",
+            "chzzk.naver.com", "nimo.tv", "huya.com", "douyu.com",
+            "twitcasting.tv", "picarto.tv",
         ],
     },
     {
@@ -236,10 +253,17 @@ SOCIAL_PLATFORMS = [
         "title": "Other Video Sites",
         "subtitle": "Rumble, Vimeo, Dailymotion, Odysee, Bitchute & Bilibili",
         "domains": [
-            "rumble.com", "vimeo.com", "player.vimeo.com", "vimeocdn.com",
-            "dailymotion.com", "dai.ly", "dmcdn.net", "odysee.com", "lbry.tv",
-            "bitchute.com", "bilibili.com", "bilibili.tv", "nicovideo.jp",
-            "peertube.tv", "veoh.com", "metacafe.com", "coub.com", "streamable.com",
+            "vimeo.com", "player.vimeo.com", "vimeocdn.com", "f.vimeocdn.com",
+            "i.vimeocdn.com", "dailymotion.com", "dai.ly", "dmcdn.net", "dmxleo.com",
+            "rumble.com", "rmbl.ws", "1a-1791.com", "bitchute.com", "old.bitchute.com",
+            "odysee.com", "lbry.tv", "librarian.lbry.tv", "peertube.tv",
+            "joinpeertube.org", "metacafe.com", "veoh.com", "brighteon.com",
+            "banned.video", "rokfin.com", "nebula.tv", "curiositystream.com",
+            "floatplane.com", "bilibili.com", "bilibili.tv", "b23.tv", "hdslb.com",
+            "nicovideo.jp", "nico.ms", "nimg.jp", "iqiyi.com", "iq.com", "youku.com",
+            "tudou.com", "v.qq.com", "wetv.vip", "rutube.ru", "coub.com",
+            "streamable.com", "veed.io", "wistia.com", "wistia.net",
+            "jwplayer.com", "jwpcdn.com",
         ],
     },
     {
@@ -248,94 +272,105 @@ SOCIAL_PLATFORMS = [
         "title": "Pinterest",
         "subtitle": "pinterest.com, pinterest.ca & pin.it",
         "domains": [
-            "pinterest.com", "pinterest.ca", "pinterest.co.uk", "pinterest.de",
-            "pinterest.fr", "pinterest.es", "pinterest.it", "pinterest.jp",
-            "pinterest.com.au", "pinterest.com.mx", "pinimg.com", "pin.it",
+            "pinterest.com", "pin.it", "pinimg.com", "i.pinimg.com", "s.pinimg.com",
+            "pinterest.ca", "pinterest.co.uk", "pinterest.de", "pinterest.fr",
+            "pinterest.es", "pinterest.it", "pinterest.jp", "pinterest.com.au",
+            "pinterest.com.mx", "pinterest.br", "pinterest.ru",
         ],
     },
     {
         "num": 14,
         "id": "tumblr_imgur",
         "title": "Tumblr, Imgur, 9GAG & Image Boards",
-        "subtitle": "DeviantArt, VSCO, Pixiv & 4chan",
+        "subtitle": "Tumblr, Imgur, 9GAG, DeviantArt, VSCO, Pixiv & 4chan",
         "domains": [
-            "tumblr.com", "tmblr.co", "imgur.com", "i.imgur.com", "9gag.com",
-            "ifunny.co", "knowyourmeme.com", "deviantart.com", "sta.sh",
-            "artstation.com", "pixiv.net", "pximg.net", "vsco.co", "flickr.com",
-            "weheartit.com", "4chan.org", "4channel.org", "4cdn.org", "8kun.top",
+            "tumblr.com", "api.tumblr.com", "assets.tumblr.com", "64.media.tumblr.com",
+            "media.tumblr.com", "tmblr.co", "tumblr.co", "imgur.com", "i.imgur.com",
+            "m.imgur.com", "s.imgur.com", "imgurinc.com", "giphy.com", "gph.is",
+            "tenor.com", "9gag.com", "9cache.com", "ifunny.co", "imgflip.com",
+            "flickr.com", "flic.kr", "staticflickr.com", "500px.com", "deviantart.com",
+            "wixmp.com", "sta.sh", "artstation.com", "weheartit.com", "vsco.co",
+            "pixiv.net", "pximg.net", "booth.pm", "fanbox.cc", "skeb.jp",
+            "4chan.org", "4channel.org", "4cdn.org", "8kun.top",
         ],
     },
     {
         "num": 15,
         "id": "decentralized",
         "title": "Bluesky, Mastodon & Fediverse",
-        "subtitle": "Lemmy, Truth Social, Gab & Parler",
+        "subtitle": "Bluesky, Mastodon, Lemmy, Truth Social, Gab & Parler",
         "domains": [
-            "bsky.app", "bsky.social", "bsky.network", "mastodon.social",
-            "mastodon.online", "mastodon.world", "mstdn.social", "fosstodon.org",
-            "hachyderm.io", "pixelfed.social", "lemmy.world", "lemmy.ml",
-            "sh.itjust.works", "nostr.com", "primal.net", "damus.io",
-            "truthsocial.com", "gab.com", "gettr.com", "parler.com", "minds.com",
+            "bsky.app", "bsky.social", "bsky.network", "plc.directory",
+            "mastodon.social", "mastodon.online", "mastodon.world", "mstdn.social",
+            "mstdn.jp", "fosstodon.org", "infosec.exchange", "hachyderm.io",
+            "joinmastodon.org", "pawoo.net", "baraag.net", "misskey.io",
+            "lemmy.world", "lemmy.ml", "beehaw.org", "kbin.social", "pixelfed.social",
+            "truthsocial.com", "truthsocial.tv", "tmtgcorp.com", "gab.com", "gab.ai",
+            "dissenter.com", "gettr.com", "parler.com", "minds.com", "mewe.com",
+            "clouthub.com", "poast.org", "nostr.com", "primal.net", "damus.io",
+            "snort.social", "iris.to", "farcaster.xyz", "warpcast.com",
         ],
     },
     {
         "num": 16,
         "id": "telegram_messengers",
         "title": "Telegram, Signal & Chat Apps",
-        "subtitle": "Telegram, Signal, Kik, Viber, Line & WeChat",
+        "subtitle": "Telegram, Signal, Kik, Viber, Line, WeChat & Element",
         "domains": [
-            "telegram.org", "web.telegram.org", "t.me", "telegram.me",
-            "telegra.ph", "telesco.pe", "signal.org", "kik.com", "viber.com",
-            "line.me", "wechat.com", "weixin.qq.com", "kakao.com",
-            "threema.ch", "session.org", "matrix.org", "element.io",
+            "telegram.org", "web.telegram.org", "desktop.telegram.org",
+            "core.telegram.org", "t.me", "telegram.me", "telegram.dog", "telegra.ph",
+            "telesco.pe", "cdn-telegram.org", "signal.org", "signal.art",
+            "signal.group", "signal.link", "signal.me", "wechat.com", "web.wechat.com",
+            "weixin.qq.com", "line.me", "line-apps.com", "line-scdn.net",
+            "kakaocorp.com", "kakao.com", "daum.net", "viber.com", "kik.com",
+            "skype.com", "web.skype.com", "join.skype.com", "guilded.gg",
+            "matrix.org", "element.io", "revolt.chat", "zulip.com",
+            "groupme.com", "band.us", "zalo.me", "chat.zalo.me",
         ],
     },
     {
         "num": 17,
         "id": "blogs_forums",
-        "title": "LinkedIn, Quora, Medium & Substack",
-        "subtitle": "LinkedIn, Quora, Medium, Substack & Wattpad",
+        "title": "LinkedIn, Quora, Medium & Fanfic",
+        "subtitle": "LinkedIn, Quora, Medium, Substack, Patreon, Wattpad & AO3",
         "domains": [
-            "linkedin.com", "licdn.com", "lnkd.in", "quora.com", "qr.ae",
-            "medium.com", "substack.com", "patreon.com", "ko-fi.com",
-            "buymeacoffee.com", "wattpad.com", "archiveofourown.org",
-            "fanfiction.net", "livejournal.com", "blogger.com", "blogspot.com",
-            "wordpress.com", "nextdoor.com",
+            "linkedin.com", "lnkd.in", "licdn.com", "static.licdn.com",
+            "media.licdn.com", "slideshare.net", "quora.com", "quoracdn.net",
+            "qsf.fs.quoracdn.net", "qr.ae", "medium.com", "link.medium.com",
+            "miro.medium.com", "substack.com", "substackcdn.com", "patreon.com",
+            "patreonusercontent.com", "livejournal.com", "wattpad.com", "wattpad.co",
+            "archiveofourown.org", "ao3.org", "fanfiction.net", "goodreads.com",
+            "letterboxd.com", "last.fm", "rateyourmusic.com", "ko-fi.com",
+            "buymeacoffee.com", "gumroad.com",
         ],
     },
     {
         "num": 18,
         "id": "dating_regional",
-        "title": "Dating & Regional Social",
-        "subtitle": "Tinder, Bumble, Hinge, Badoo, VK & Weibo",
+        "title": "Dating & Regional Social Apps",
+        "subtitle": "Tinder, Bumble, Hinge, Badoo, Grindr, VK, BeReal & Nextdoor",
         "domains": [
-            "tinder.com", "gotinder.com", "bumble.com", "hinge.co", "match.com",
-            "okcupid.com", "pof.com", "badoo.com", "zoosk.com", "eharmony.com",
-            "coffee-meets-bagel.com", "grindr.com", "scruff.com", "feeld.co",
-            "ashleymadison.com", "seeking.com", "tagged.com", "meetme.com",
-            "skout.com", "yubo.live", "wink.app", "omegle.com", "ometv.chat",
-            "monkey.app", "chatroulette.com", "emeraldchat.com", "chitchat.gg",
-            "vk.com", "vk.ru", "userapi.com", "ok.ru", "weibo.com", "weibo.cn",
-            "xiaohongshu.com", "rednote.com", "qq.com", "qzone.qq.com",
-            "bereal.com", "clubhouse.com", "aminoapps.com", "myspace.com",
+            "tinder.com", "gotinder.com", "tindersparks.com", "bumble.com",
+            "badoo.com", "hinge.co", "match.com", "okcupid.com", "pof.com",
+            "eharmony.com", "zoosk.com", "coffee-meets-bagel.com", "grindr.com",
+            "her.app", "feeld.co", "raya.app", "tantanapp.com", "vk.com", "m.vk.com",
+            "vk.ru", "vkontakte.ru", "vkuseraudio.net", "vkuservideo.net",
+            "vk-cdn.net", "userapi.com", "ok.ru", "odnoklassniki.ru", "mycdn.me",
+            "weibo.com", "m.weibo.cn", "weibo.cn", "sinaimg.cn", "t.cn",
+            "xiaohongshu.com", "xhscdn.com", "xhslink.com", "kuaishou.com",
+            "kwai.com", "zhihu.com", "zhimg.com", "douban.com", "tieba.baidu.com",
+            "qzone.qq.com", "bereal.com", "bere.al", "clubhouse.com",
+            "joinclubhouse.com", "nextdoor.com", "nextdoor.ca", "nextdoor.co.uk",
+            "meetup.com", "yikyak.com", "whisper.sh", "ask.fm", "curiouscat.live",
+            "tellonym.me", "ngl.link", "sendit.lol", "aminoapps.com", "tagged.com",
+            "hi5.com", "myspace.com", "xing.com", "plurk.com", "mixi.jp",
+            "ameblo.jp", "hatena.ne.jp",
         ],
     },
 ]
 
 ALL_SOCIAL_IDS = [p["id"] for p in SOCIAL_PLATFORMS]
 NUM_TO_PLATFORM = {p["num"]: p for p in SOCIAL_PLATFORMS}
-
-
-# ---------------- LOW-LEVEL FILE, DNS & NSS HELPERS ---------------- #
-
-def get_machine_hostname() -> str:
-    try:
-        h = socket.gethostname().strip()
-        if h and h != "localhost":
-            return h
-    except Exception:
-        pass
-    return ""
 
 
 def set_immutable(filepath: str, immutable: bool):
@@ -360,123 +395,36 @@ def atomic_write_protected(filepath: str, content: str, mode: int = 0o600, keep_
     tmp_path = f"{filepath}.exele.tmp"
     set_immutable(filepath, False)
     set_immutable(tmp_path, False)
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        f.write(content)
-        f.flush()
-        os.fsync(f.fileno())
-    os.chown(tmp_path, 0, 0)
-    os.chmod(tmp_path, mode)
-    os.replace(tmp_path, filepath)
-    if keep_immutable:
-        set_immutable(filepath, True)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, filepath)
+        if keep_immutable:
+            set_immutable(filepath, True)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
 
 
 def flush_dns():
-    for cmd in (
+    subprocess.run(
         ["resolvectl", "flush-caches"],
-        ["systemd-resolve", "--flush-caches"],
-        ["nscd", "-i", "hosts"],
-    ):
-        try:
-            subprocess.run(
-                cmd,
-                check=False,
-                timeout=3,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
-
-
-def _has_shared_lib(lib_filename: str) -> bool:
-    search_patterns = [
-        f"/lib/*/{lib_filename}",
-        f"/usr/lib/*/{lib_filename}",
-        f"/lib64/{lib_filename}",
-        f"/usr/lib64/{lib_filename}",
-        f"/lib/{lib_filename}",
-        f"/usr/lib/{lib_filename}",
-    ]
-    for pat in search_patterns:
-        if glob.glob(pat):
-            return True
-    return False
-
-
-def ensure_nss_resolve_caching():
-    """
-    When systemd-resolved is active and libnss_resolve.so.2 is installed, places
-    'resolve [!UNAVAIL=return]' ahead of 'files' in /etc/nsswitch.conf so /etc/hosts
-    is served from systemd-resolved's in-memory hashmap instead of scanning 1.85 MB per process.
-    """
-    if not os.path.exists(NSSWITCH_PATH):
-        return
-    if not _has_shared_lib("libnss_resolve.so.2"):
-        return
-    res = subprocess.run(
-        ["systemctl", "is-active", "--quiet", "systemd-resolved"],
         check=False,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    if res.returncode != 0:
-        return
-
-    try:
-        with open(NSSWITCH_PATH, "r", encoding="utf-8") as f:
-            lines = f.splitlines()
-    except Exception:
-        return
-
-    has_myhostname = _has_shared_lib("libnss_myhostname.so.2")
-    changed = False
-    new_lines = []
-
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("hosts:"):
-            # Skip if 'resolve' is already configured before 'files'
-            pos_resolve = stripped.find("resolve")
-            pos_files = stripped.find("files")
-            if pos_resolve != -1 and (pos_files == -1 or pos_resolve < pos_files):
-                new_lines.append(line)
-                continue
-
-            parts = []
-            if has_myhostname:
-                parts.append("myhostname")
-            if "mdns4_minimal" in stripped:
-                parts.append("mdns4_minimal [NOTFOUND=return]")
-            parts.append("resolve [!UNAVAIL=return]")
-            parts.append("files")
-            parts.append("dns")
-            new_lines.append("hosts:          " + " ".join(parts))
-            changed = True
-        else:
-            new_lines.append(line)
-
-    if changed:
-        try:
-            atomic_write_protected(NSSWITCH_PATH, "\n".join(new_lines) + "\n", mode=0o644, keep_immutable=False)
-            subprocess.run(
-                ["systemctl", "reload-or-restart", "systemd-resolved"],
-                check=False,
-                timeout=5,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            print(f"{GREEN}[+] Enabled systemd-resolved NSS RAM caching in /etc/nsswitch.conf.{RESET}")
-        except Exception:
-            pass
 
 
-# ---------------- DOMAIN PARSING & SOCIAL CATEGORIZATION ---------------- #
-
-def clean_domain(raw_line: str, enforce_whitelist: bool = True) -> str | None:
-    if not raw_line:
+def clean_domain(domain_str: str, enforce_whitelist: bool = True) -> str | None:
+    if not domain_str:
         return None
-    s = raw_line.strip().lower()
+    s = domain_str.strip().lower()
     if not s or s.startswith("#"):
         return None
     for prefix in ("https://", "http://"):
@@ -485,7 +433,7 @@ def clean_domain(raw_line: str, enforce_whitelist: bool = True) -> str | None:
     s = s.lstrip("/ \t")
     s = s.split("/")[0].split("?")[0].split("#")[0].split(":")[0]
     s = s.rstrip("!. ,;:")
-    if s.startswith("www."):
+    if enforce_whitelist and s.startswith("www."):
         s = s[4:]
     if not DOMAIN_REGEX.match(s):
         return None
@@ -497,21 +445,15 @@ def clean_domain(raw_line: str, enforce_whitelist: bool = True) -> str | None:
     return s
 
 
-def fetch_url_text(url: str, optional: bool = False) -> str | None:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Exele-Linux-Client/3.1",
-            "Cache-Control": "no-cache",
-        },
-    )
+def fetch_url_text(url: str, optional: bool = False, timeout: float = 15.0) -> str | None:
+    req = urllib.request.Request(url, headers={"User-Agent": "Exele-Linux-Client/3.1"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            if resp.status == 200:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) == 200:
                 return resp.read().decode("utf-8", errors="ignore")
     except Exception as e:
         if not optional:
-            print(f"{YELLOW}[!] Network fetch warning ({url}): {e}{RESET}")
+            print(f"{RED}[-] Could not fetch {url}: {e}{RESET}")
     return None
 
 
@@ -566,6 +508,7 @@ def build_categorized_social_map(remote_social_text: str | None = None) -> dict[
                 grouped[p["id"]].add(c)
 
     if remote_social_text:
+        remote_domains = set()
         current_section = ""
         for line in remote_social_text.splitlines():
             trimmed = line.strip()
@@ -574,8 +517,16 @@ def build_categorized_social_map(remote_social_text: str | None = None) -> dict[
             else:
                 c = clean_domain(trimmed, enforce_whitelist=False)
                 if c:
+                    remote_domains.add(c)
                     pid = classify_social_domain(c, current_section)
                     grouped.setdefault(pid, set()).add(c)
+        if len(remote_domains) < MIN_VALID_SOCIAL_DOMAINS:
+            grouped = {p["id"]: set() for p in SOCIAL_PLATFORMS}
+            for p in SOCIAL_PLATFORMS:
+                for d in p["domains"]:
+                    c = clean_domain(d, enforce_whitelist=False)
+                    if c:
+                        grouped[p["id"]].add(c)
 
     expanded_map: dict[str, set[str]] = {}
     for pid, dom_set in grouped.items():
@@ -606,7 +557,7 @@ def load_state() -> dict:
     default_state = {
         "sha256": "",
         "social_initialized": True,
-        "blocked_social_ids": list(ALL_SOCIAL_IDS),  # All 1-18 blocked by default!
+        "blocked_social_ids": list(ALL_SOCIAL_IDS),
     }
     if not os.path.exists(STATE_FILE):
         return default_state
@@ -630,25 +581,22 @@ def save_state(state_data: dict):
 
 
 def load_seal() -> dict:
-    default_seal = {
-        "sealed": False,
-        "adult_enabled": True,
-        "commitment_sha256": "",
-        "salt_hex": "",
-        "sealed_at": 0,
-    }
     if not os.path.exists(SEAL_FILE):
-        return default_seal
+        return {
+            "sealed": False,
+            "adult_enabled": True,
+            "commitment_sha256": "",
+            "salt_hex": "",
+            "sealed_at": 0,
+        }
     try:
         with open(SEAL_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, dict):
-            if data.get("sealed", False):
-                data["adult_enabled"] = True
-            return data
+        if data.get("sealed", False):
+            data["adult_enabled"] = True
+        return data
     except Exception:
-        pass
-    return default_seal
+        return {"sealed": False, "adult_enabled": True, "commitment_sha256": "", "salt_hex": "", "sealed_at": 0}
 
 
 def save_seal(seal_data: dict):
@@ -664,7 +612,7 @@ def has_settings_password() -> bool:
     try:
         with open(SETTINGS_AUTH_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return bool(data.get("hash_hex") and data.get("salt_hex"))
+        return bool(data.get("hash_hex")) and bool(data.get("salt_hex"))
     except Exception:
         return False
 
@@ -674,64 +622,63 @@ def set_settings_password_interactive(is_changing: bool = False) -> bool:
         if not verify_settings_password_interactive("Enter CURRENT Settings Password: "):
             return False
 
-    print(f"\n{CYAN}[*] Configure PBKDF2-HMAC-SHA256 Settings Password (protects Social Media 1-18){RESET}")
-    while True:
-        try:
-            p1 = getpass.getpass("New Settings Password (min 6 chars): ")
-            if len(p1) < 6:
-                print(f"{RED}[-] Password must be at least 6 characters.{RESET}")
-                continue
-            p2 = getpass.getpass("Confirm Settings Password: ")
-            if p1 != p2:
-                print(f"{RED}[-] Passwords did not match. Try again.{RESET}")
-                continue
-            salt = secrets.token_bytes(16)
-            dk = hashlib.pbkdf2_hmac(
-                "sha256",
-                p1.encode("utf-8"),
-                salt,
-                PASSWORD_PBKDF2_ITERATIONS,
-            ).hex()
-            payload = {
-                "hash_hex": dk,
-                "salt_hex": salt.hex(),
-                "iterations": PASSWORD_PBKDF2_ITERATIONS,
-                "updated_at": int(time.time()),
-            }
-            os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-            atomic_write_protected(SETTINGS_AUTH_FILE, json.dumps(payload, indent=2), mode=0o600, keep_immutable=True)
-            print(f"{GREEN}[+] Settings Password saved and locked.{RESET}")
-            return True
-        except (EOFError, KeyboardInterrupt):
-            print()
+    print(f"\n{BOLD}{CYAN}--- {'Change' if is_changing else 'Create'} Settings Password ---{RESET}")
+    print("Minimum 6 characters. Unlocks Social Media Atomization (1-18).")
+    print("(Note: This password can NEVER unlock Adult Content once Entropy Sealed.)")
+    try:
+        pw1 = getpass.getpass("New Settings Password: ")
+        if len(pw1) < 6:
+            print(f"{RED}[-] Password must be at least 6 characters.{RESET}")
             return False
+        pw2 = getpass.getpass("Confirm Settings Password: ")
+        if pw1 != pw2:
+            print(f"{RED}[-] Passwords do not match.{RESET}")
+            return False
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw1.encode("utf-8"), salt, PASSWORD_PBKDF2_ITERATIONS)
+    payload = {
+        "salt_hex": salt.hex(),
+        "hash_hex": dk.hex(),
+        "iterations": PASSWORD_PBKDF2_ITERATIONS,
+    }
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    atomic_write_protected(SETTINGS_AUTH_FILE, json.dumps(payload, indent=2), mode=0o600, keep_immutable=True)
+    print(f"{GREEN}[+] Settings Password saved securely (PBKDF2-HMAC-SHA256).{RESET}")
+    return True
 
 
-def verify_settings_password_interactive(prompt_text: str = "Enter Settings Password: ") -> bool:
+def verify_settings_password_interactive(prompt_msg: str = "Enter Settings Password to unlock: ") -> bool:
     if not has_settings_password():
-        print(f"{YELLOW}[*] First-time Social/Settings setup: create a Settings Password first.{RESET}")
+        print(f"{YELLOW}[*] No Settings Password is set yet. Let's set one now:{RESET}")
         return set_settings_password_interactive(is_changing=False)
 
     try:
-        with open(SETTINGS_AUTH_FILE, "r", encoding="utf-8") as f:
-            auth = json.load(f)
-        salt = bytes.fromhex(auth["salt_hex"])
-        iters = int(auth.get("iterations", PASSWORD_PBKDF2_ITERATIONS))
-        expected_hex = auth["hash_hex"]
-    except Exception:
-        print(f"{RED}[-] Corrupted Settings Password state.{RESET}")
+        candidate = getpass.getpass(prompt_msg)
+    except (EOFError, KeyboardInterrupt):
+        print()
         return False
 
-    for attempt in range(1, 4):
-        try:
-            pw = getpass.getpass(prompt_text)
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return False
-        dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, iters).hex()
-        if hmac.compare_digest(dk, expected_hex):
+    if not candidate:
+        print(f"{RED}[-] Password cannot be empty.{RESET}")
+        return False
+
+    try:
+        with open(SETTINGS_AUTH_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        salt = bytes.fromhex(data["salt_hex"])
+        expected = bytes.fromhex(data["hash_hex"])
+        iters = int(data.get("iterations", PASSWORD_PBKDF2_ITERATIONS))
+        actual = hashlib.pbkdf2_hmac("sha256", candidate.encode("utf-8"), salt, iters)
+        if hmac.compare_digest(expected, actual):
             return True
-        print(f"{RED}[-] Incorrect password (attempt {attempt}/3).{RESET}")
+    except Exception:
+        pass
+
+    print(f"{RED}[-] Incorrect password. Access denied.{RESET}")
     return False
 
 
@@ -739,292 +686,277 @@ def forge_permanent_entropy_seal_interactive() -> bool:
     seal = load_seal()
     if seal.get("sealed", False):
         fp = seal.get("commitment_sha256", "")
-        print(f"{CYAN}[*] Adult Blocker is already permanently sealed ({fp[:8]}...{fp[-8:]}).{RESET}")
+        print(f"{CYAN}[*] Adult Blocker is ALREADY permanently sealed ({fp[:8]}...{fp[-8:]}).{RESET}")
         return False
 
-    print(f"\n{BOLD}{RED}======================================================================{RESET}")
-    print(f"{BOLD}{RED}  WARNING: PERMANENT CRYPTOGRAPHIC ENTROPY SEAL (ONE-WAY){RESET}")
-    print(f"{BOLD}{RED}======================================================================{RESET}")
-    print("  Once forged, NO password, switch, or unlock key exists to turn off")
-    print("  Adult Content Blocking on this machine.")
-    try:
-        confirm = input(f"\n  Type {BOLD}SEAL FOREVER{RESET} to continue (or press Enter to cancel): ").strip()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return False
+    print(f"\n{BOLD}{CYAN}======================================================================{RESET}")
+    print(f"{BOLD}  PERMANENT CRYPTOGRAPHIC ENTROPY VAULT SEAL (ADULT CONTENT){RESET}")
+    print(f"{BOLD}{CYAN}======================================================================{RESET}")
+    print("  Mash random keys chaotically across your keyboard until the bar hits 100%.")
+    print("  Nanosecond keystroke timing jitter + 64 bytes of hardware CSPRNG noise")
+    print("  forge a 150,000-round PBKDF2-HMAC-SHA256 one-way commitment.")
+    print(f"  {YELLOW}WARNING: Once sealed, NO password or switch can turn off Adult Blocking!{RESET}")
+    print("  (Press Ctrl+C now to cancel before sealing.)\n")
 
-    if confirm != "SEAL FOREVER":
-        print(f"{YELLOW}[*] Seal cancelled.{RESET}")
-        return False
-
-    print(f"\n{CYAN}[*] Mash random keys chaotically until {REQUIRED_ENTROPY_SAMPLES} timing jitter samples are collected...{RESET}")
     fd = sys.stdin.fileno()
-    old_tty = termios.tcgetattr(fd)
-    entropy_pool = bytearray(secrets.token_bytes(64))
-    samples = 0
+    old_settings = termios.tcgetattr(fd)
+    samples: list[int] = []
+    last_ns = time.perf_counter_ns()
+
     try:
         tty.setraw(fd)
-        while samples < REQUIRED_ENTROPY_SAMPLES:
-            ch = os.read(fd, 1)
-            if ch in (b"\x03", b"\x04"):  # Ctrl+C / Ctrl+D
+        while len(samples) < REQUIRED_ENTROPY_SAMPLES:
+            ch = sys.stdin.read(1)
+            if not ch or ord(ch) == 3:
                 raise KeyboardInterrupt()
-            jitter_ns = time.perf_counter_ns().to_bytes(8, "little")
-            entropy_pool.extend(ch + jitter_ns)
-            samples += 1
-            preview = hashlib.sha256(entropy_pool).hexdigest()
+            now_ns = time.perf_counter_ns()
+            delta_ns = now_ns - last_ns
+            last_ns = now_ns
+            mixed = (now_ns ^ (delta_ns << 13) ^ (ord(ch) << 29)) & 0xFFFFFFFFFFFFFFFF
+            samples.append(mixed)
+
+            pct = int((len(samples) * 100) / REQUIRED_ENTROPY_SAMPLES)
+            filled = (pct * 24) // 100
+            bar = "#" * filled + "-" * (24 - filled)
+            preview = hashlib.sha256(
+                b"".join(x.to_bytes(8, "big") for x in samples)
+            ).hexdigest()
             sys.stdout.write(
-                f"\r  Entropy [{samples:>3}/{REQUIRED_ENTROPY_SAMPLES}] {preview[:10]}...{preview[-10:]} "
+                f"\r  [{bar}] {pct:>3}% | Entropy Digest: {preview[:10]}...{preview[-10:]}"
             )
             sys.stdout.flush()
     except KeyboardInterrupt:
-        print(f"\n{YELLOW}[*] Entropy collection aborted.{RESET}")
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        print(f"\n\n{YELLOW}[*] Entropy Seal cancelled.{RESET}")
         return False
     finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old_tty)
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
-    print(f"\n{CYAN}[*] Stretching ephemeral entropy via {SEAL_PBKDF2_ITERATIONS:,} PBKDF2-HMAC-SHA256 rounds...{RESET}")
-    salt = secrets.token_bytes(32)
-    derived = hashlib.pbkdf2_hmac("sha256", bytes(entropy_pool), salt, SEAL_PBKDF2_ITERATIONS)
-    for i in range(len(entropy_pool)):
-        entropy_pool[i] = 0
-    commitment_hex = hashlib.sha256(b"exele-linux-adult-seal-v3:" + derived).hexdigest()
-    del derived
+    print("\n")
+    try:
+        confirm = input("Type 'SEAL FOREVER' to permanently lock Adult Content blocking: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        confirm = ""
 
-    seal_payload = {
+    if confirm != "SEAL FOREVER":
+        print(f"{YELLOW}[*] Seal not confirmed. Returning to menu.{RESET}")
+        return False
+
+    hw_noise = bytearray(os.urandom(64))
+    salt = os.urandom(32)
+    pool = bytearray()
+    for s in samples:
+        pool.extend(s.to_bytes(8, "big"))
+    pool.extend(hw_noise)
+
+    derived_key = bytearray(hashlib.pbkdf2_hmac("sha256", bytes(pool), salt, SEAL_PBKDF2_ITERATIONS))
+    commitment_hex = hashlib.sha256(bytes(derived_key)).hexdigest()
+
+    for i in range(len(hw_noise)):
+        hw_noise[i] = 0
+    for i in range(len(pool)):
+        pool[i] = 0
+    for i in range(len(derived_key)):
+        derived_key[i] = 0
+    samples.clear()
+
+    new_seal = {
         "sealed": True,
         "adult_enabled": True,
         "commitment_sha256": commitment_hex,
-        "salt_hex": secrets.token_hex(16),
+        "salt_hex": salt.hex(),
         "sealed_at": int(time.time()),
     }
-    save_seal(seal_payload)
-    print(f"{GREEN}[+] PERMANENT ADULT ENTROPY SEAL FORGED: {commitment_hex[:8]}...{commitment_hex[-8:]}{RESET}")
+    save_seal(new_seal)
+    short_fp = f"{commitment_hex[:8]}...{commitment_hex[-8:]}"
+    print(f"{GREEN}[+] PERMANENT ENTROPY SEAL COMMITTED ({short_fp})!{RESET}")
     return True
 
 
-# ---------------- HOSTS RENDERING, SANITIZATION & APPLICATION ---------------- #
+# ---------------- HOSTS RENDERING, DoH & WATCHER INSTALL ---------------- #
 
-def render_hosts_section(start_marker: str, end_marker: str, hostnames: set[str]) -> str:
-    if not hostnames:
-        return ""
-    sorted_hosts = sorted(hostnames)
-    lines = [start_marker]
-    chunk_size = 9
-    for i in range(0, len(sorted_hosts), chunk_size):
-        chunk = " ".join(sorted_hosts[i:i + chunk_size])
-        lines.append(f"0.0.0.0\t{chunk}")
-    lines.append(end_marker)
+def render_hosts_section(start_m: str, end_m: str, hostnames: set[str]) -> str:
+    sorted_h = sorted(hostnames)
+    lines = [start_m]
+    for i in range(0, len(sorted_h), 9):
+        lines.append("0.0.0.0\t" + " ".join(sorted_h[i:i + 9]))
+    lines.append(end_m)
     return "\n".join(lines)
 
 
-def replace_or_remove_section(
-    hosts_text: str,
-    start_marker: str,
-    end_marker: str,
-    new_section: str | None,
-) -> str:
-    s_idx = hosts_text.find(start_marker)
-    e_idx = hosts_text.find(end_marker)
+def strip_marker_block(hosts_text: str, start_m: str, end_m: str) -> str:
+    text = hosts_text
+    while True:
+        s_idx = text.find(start_m)
+        if s_idx == -1:
+            break
+        e_idx = text.find(end_m, s_idx + len(start_m))
+        if e_idx == -1:
+            text = text[:s_idx]
+            break
+        after_end = e_idx + len(end_m)
+        while after_end < len(text) and text[after_end] in ("\r", "\n"):
+            after_end += 1
+        text = text[:s_idx] + text[after_end:]
+    return text
+
+
+def sanitize_outside_hosts(hosts_text: str, protected_hosts: set[str]) -> tuple[str, bool]:
+    outside = strip_marker_block(hosts_text, START_MARKER, END_MARKER)
+    outside = strip_marker_block(outside, SOCIAL_START_MARKER, SOCIAL_END_MARKER)
+
+    cleaned_lines: list[str] = []
+    changed = False
+    has_loopback = False
+    has_host_loopback = False
+    hostname_short = socket.gethostname().split(".")[0].strip()
+
+    for line in outside.splitlines():
+        raw = line.strip()
+        if not raw or raw.startswith("#"):
+            cleaned_lines.append(line)
+            continue
+        parts = raw.split()
+        if len(parts) >= 2:
+            ip_tok = parts[0]
+            tokens = [t.lower().rstrip(".") for t in parts[1:] if not t.startswith("#")]
+            if ip_tok == "127.0.0.1" and "localhost" in tokens:
+                has_loopback = True
+            if hostname_short and ip_tok in ("127.0.1.1", "127.0.0.1") and hostname_short.lower() in tokens:
+                has_host_loopback = True
+            if any(t in protected_hosts for t in tokens):
+                if ip_tok == "0.0.0.0":
+                    changed = True
+                    continue
+                remaining = [t for t in tokens if t not in protected_hosts]
+                changed = True
+                if not remaining:
+                    continue
+                cleaned_lines.append(f"{ip_tok}\t" + " ".join(remaining))
+                continue
+        cleaned_lines.append(line)
+
+    if not has_loopback:
+        cleaned_lines.insert(0, "127.0.0.1\tlocalhost")
+        changed = True
+    if hostname_short and not has_host_loopback:
+        insert_idx = 1 if cleaned_lines and "127.0.0.1" in cleaned_lines[0] else 0
+        cleaned_lines.insert(insert_idx, f"127.0.1.1\t{hostname_short}")
+        changed = True
+
+    result = "\n".join(cleaned_lines).strip()
+    return (f"{result}\n" if result else ""), changed
+
+
+def replace_or_remove_section(hosts_text: str, start_m: str, end_m: str, new_section: str | None) -> str:
+    s_idx = hosts_text.find(start_m)
+    e_idx = hosts_text.find(end_m)
     if s_idx != -1 and e_idx != -1 and e_idx > s_idx:
         before = hosts_text[:s_idx].rstrip()
-        after = hosts_text[e_idx + len(end_marker):].lstrip("\r\n")
-        parts = [p for p in (before, new_section, after.rstrip()) if p]
-        return "\n\n".join(parts) + "\n" if parts else ""
-    cleaned = hosts_text.rstrip()
-    if new_section:
-        if cleaned:
-            return f"{cleaned}\n\n{new_section}\n"
-        return f"{new_section}\n"
-    return f"{cleaned}\n" if cleaned else ""
+        after = hosts_text[e_idx + len(end_m):].lstrip("\r\n")
+        if new_section:
+            res = (f"{before}\n\n{new_section}\n" if before else f"{new_section}\n")
+            if after:
+                res += f"\n{after.rstrip()}\n"
+            return res
+        else:
+            if before and after:
+                return f"{before}\n\n{after.rstrip()}\n"
+            if before:
+                return f"{before}\n"
+            return f"{after.rstrip()}\n" if after else ""
+    else:
+        if not new_section:
+            return hosts_text
+        cleaned = hosts_text.rstrip()
+        return f"{cleaned}\n\n{new_section}\n" if cleaned else f"{new_section}\n"
 
 
-def sanitize_base_hosts(
-    outside_text: str,
-    protected_hosts: set[str],
-    machine_host: str | None = None,
-) -> str:
-    """
-    Preserves custom non-blocked lines while stripping unauthorized non-0.0.0.0 bypass overrides
-    and ensuring 127.0.0.1 localhost + 127.0.1.1 <hostname> remain at the top of /etc/hosts.
-    """
-    if machine_host is None:
-        machine_host = get_machine_hostname()
-    machine_lower = machine_host.lower() if machine_host else ""
+def load_adult_domains(force_download: bool = False) -> set[str]:
+    raw_text = None
+    if force_download or not os.path.exists(LOCKED_RAW_FILE):
+        print("[*] Downloading verified adult domains (raw_domains.txt) from GitHub...")
+        raw_text = fetch_url_text(RAW_DOMAINS_URL, optional=False)
 
-    cleaned_lines = []
-    has_localhost = False
-    has_machine = (not machine_lower)
+    domains = set()
+    if raw_text:
+        for line in raw_text.splitlines():
+            d = clean_domain(line, enforce_whitelist=True)
+            if d:
+                domains.add(d)
+        if len(domains) >= MIN_VALID_ADULT_DOMAINS:
+            os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+            seal = load_seal()
+            if seal.get("sealed", False) and os.path.exists(LOCKED_RAW_FILE):
+                with open(LOCKED_RAW_FILE, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        d = clean_domain(line, enforce_whitelist=True)
+                        if d:
+                            domains.add(d)
+            locked_txt = "\n".join(sorted(domains)) + "\n"
+            atomic_write_protected(LOCKED_RAW_FILE, locked_txt, mode=0o600, keep_immutable=True)
+            return domains
+        print(f"{YELLOW}[!] Remote adult domain list below minimum threshold ({len(domains)} < {MIN_VALID_ADULT_DOMAINS}); falling back to local snapshot.{RESET}")
+        domains.clear()
 
-    for raw_line in outside_text.splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            cleaned_lines.append(raw_line)
-            continue
-
-        code_part, *comment_part = raw_line.split("#", 1)
-        tokens = code_part.split()
-        if len(tokens) < 2:
-            cleaned_lines.append(raw_line)
-            continue
-
-        ip_tok = tokens[0]
-        host_toks = tokens[1:]
-
-        if ip_tok not in SINKHOLE_IPS and protected_hosts:
-            kept_toks = [t for t in host_toks if t.lower() not in protected_hosts]
-            if not kept_toks:
-                continue
-            if len(kept_toks) != len(host_toks):
-                suffix = f" #{comment_part[0]}" if comment_part else ""
-                raw_line = f"{ip_tok}\t{' '.join(kept_toks)}{suffix}"
-                host_toks = kept_toks
-
-        lower_toks = [t.lower() for t in host_toks]
-        if ip_tok == "127.0.0.1" and "localhost" in lower_toks:
-            has_localhost = True
-        if machine_lower and ip_tok in ("127.0.1.1", "127.0.0.1") and machine_lower in lower_toks:
-            has_machine = True
-
-        cleaned_lines.append(raw_line)
-
-    prepend = []
-    if not has_localhost:
-        prepend.append("127.0.0.1\tlocalhost")
-    if not has_machine and machine_host:
-        prepend.append(f"127.0.1.1\t{machine_host}")
-
-    if not cleaned_lines and prepend:
-        prepend.extend([
-            "",
-            "# The following lines are desirable for IPv6 capable hosts",
-            "::1\tip6-localhost ip6-loopback",
-            "fe00::0\tip6-localnet",
-            "ff00::0\tip6-mcastprefix",
-            "ff02::1\tip6-allnodes",
-            "ff02::2\tip6-allrouters",
-        ])
-
-    merged = (prepend + cleaned_lines) if prepend else cleaned_lines
-    return "\n".join(merged).strip()
-
-
-def load_or_sync_adult_domains(force_download: bool = False, sealed: bool = False) -> set[str]:
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    existing_locked: set[str] = set()
     if os.path.exists(LOCKED_RAW_FILE):
-        try:
-            with open(LOCKED_RAW_FILE, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    c = clean_domain(line)
-                    if c:
-                        existing_locked.add(c)
-        except Exception:
-            pass
-
-    fetched_domains: set[str] = set()
-    if force_download or not existing_locked:
-        raw_txt = fetch_url_text(RAW_DOMAINS_URL, optional=bool(existing_locked))
-        if raw_txt:
-            parsed = {c for line in raw_txt.splitlines() if (c := clean_domain(line))}
-            if len(parsed) >= MIN_VALID_ADULT_DOMAINS:
-                fetched_domains = parsed
-
-    if not existing_locked and not fetched_domains:
-        local_repo_raw = os.path.join(LOCAL_REPO_DIR, "raw_domains.txt")
-        if os.path.exists(local_repo_raw):
-            with open(local_repo_raw, "r", encoding="utf-8", errors="ignore") as f:
-                fetched_domains = {c for line in f if (c := clean_domain(line))}
-
-    if fetched_domains:
-        final_domains = (existing_locked | fetched_domains) if sealed else fetched_domains
-        serialized = "\n".join(sorted(final_domains)) + "\n"
-        atomic_write_protected(LOCKED_RAW_FILE, serialized, mode=0o600, keep_immutable=True)
-        return final_domains
-
-    if existing_locked:
-        set_immutable(LOCKED_RAW_FILE, True)
-    return existing_locked
-
-
-def load_or_sync_social_text(force_download: bool = False) -> str | None:
-    if force_download or not os.path.exists(LOCKED_SOCIAL_FILE):
-        remote_txt = fetch_url_text(SOCIAL_DOMAINS_URL, optional=True)
-        if remote_txt and len(remote_txt.splitlines()) >= 20:
-            atomic_write_protected(LOCKED_SOCIAL_FILE, remote_txt, mode=0o600, keep_immutable=True)
-            return remote_txt
-
-    if os.path.exists(LOCKED_SOCIAL_FILE):
-        try:
-            with open(LOCKED_SOCIAL_FILE, "r", encoding="utf-8", errors="ignore") as f:
-                return f.read()
-        except Exception:
-            pass
-
-    local_repo_social = os.path.join(LOCAL_REPO_DIR, "social_media_domains.txt")
-    if os.path.exists(local_repo_social):
-        try:
-            with open(local_repo_social, "r", encoding="utf-8", errors="ignore") as f:
-                txt = f.read()
-            atomic_write_protected(LOCKED_SOCIAL_FILE, txt, mode=0o600, keep_immutable=True)
-            return txt
-        except Exception:
-            pass
-    return None
+        with open(LOCKED_RAW_FILE, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                d = clean_domain(line, enforce_whitelist=True)
+                if d:
+                    domains.add(d)
+    return domains
 
 
 def apply_hosts_configuration(force_download: bool = False):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     seal = load_seal()
-    sealed = bool(seal.get("sealed", False))
-    adult_enabled = True if sealed else bool(seal.get("adult_enabled", True))
-
     state = load_state()
+    adult_enabled = True if seal.get("sealed", False) else bool(seal.get("adult_enabled", True))
     blocked_social_ids = state.get("blocked_social_ids", list(ALL_SOCIAL_IDS))
 
-    adult_base = load_or_sync_adult_domains(force_download=force_download, sealed=sealed)
-    adult_hostnames: set[str] = set()
+    adult_base = load_adult_domains(force_download=force_download) if adult_enabled else set()
+    if adult_enabled and not adult_base:
+        print(f"{RED}[-] Error: Could not load adult domains from GitHub or local cache.{RESET}")
+        sys.exit(1)
+
+    remote_social = fetch_url_text(SOCIAL_DOMAINS_URL, optional=True) if force_download else None
+    social_hostnames = build_active_social_hostnames(blocked_social_ids, remote_social)
+
+    adult_hostnames = set()
+    for d in adult_base:
+        adult_hostnames.add(d)
+        adult_hostnames.add(f"www.{d}")
+
+    protected_hosts = set()
     if adult_enabled:
-        for d in adult_base:
-            adult_hostnames.add(d)
-            adult_hostnames.add(f"www.{d}")
+        protected_hosts.update(adult_hostnames)
+    protected_hosts.update(social_hostnames)
 
-    social_txt = load_or_sync_social_text(force_download=force_download)
-    social_hostnames = build_active_social_hostnames(blocked_social_ids, social_txt)
-    social_hostnames -= adult_hostnames
+    current_hosts = "127.0.0.1\tlocalhost\n"
+    if os.path.exists(HOSTS_PATH):
+        with open(HOSTS_PATH, "r", encoding="utf-8", errors="ignore") as f:
+            current_hosts = f.read()
 
-    adult_section = render_hosts_section(START_MARKER, END_MARKER, adult_hostnames) if adult_hostnames else None
+    sanitized_base, _ = sanitize_outside_hosts(current_hosts, protected_hosts)
+    adult_section = render_hosts_section(START_MARKER, END_MARKER, adult_hostnames) if adult_enabled else None
     social_section = (
         render_hosts_section(SOCIAL_START_MARKER, SOCIAL_END_MARKER, social_hostnames)
         if social_hostnames
         else None
     )
 
-    current_hosts = ""
-    if os.path.exists(HOSTS_PATH):
-        try:
-            with open(HOSTS_PATH, "r", encoding="utf-8", errors="ignore") as f:
-                current_hosts = f.read()
-        except Exception:
-            current_hosts = ""
+    updated = replace_or_remove_section(sanitized_base, START_MARKER, END_MARKER, adult_section)
+    updated = replace_or_remove_section(updated, SOCIAL_START_MARKER, SOCIAL_END_MARKER, social_section)
 
-    base_only = replace_or_remove_section(current_hosts, START_MARKER, END_MARKER, None)
-    base_only = replace_or_remove_section(base_only, SOCIAL_START_MARKER, SOCIAL_END_MARKER, None)
+    atomic_write_protected(HOSTS_PATH, updated, mode=0o644, keep_immutable=False)
 
-    protected_union = adult_hostnames | social_hostnames
-    clean_base = sanitize_base_hosts(base_only, protected_union)
-
-    sections = [s for s in (clean_base, adult_section, social_section) if s]
-    final_hosts = "\n\n".join(sections).rstrip() + "\n"
-
-    # Keep /etc/hosts 0644 root:root WITHOUT chattr +i so nordvpnd and system daemons never fail
-    atomic_write_protected(HOSTS_PATH, final_hosts, mode=0o644, keep_immutable=False)
-
-    combined_hash = hashlib.sha256(final_hosts.encode("utf-8")).hexdigest()
+    combined_hash = hashlib.sha256(
+        f"adult={len(adult_hostnames)}|on={adult_enabled}|social={','.join(sorted(blocked_social_ids))}".encode("utf-8")
+    ).hexdigest()
     state["sha256"] = combined_hash
     save_state(state)
 
     enforce_browser_doh_lockdown()
-    ensure_nss_resolve_caching()
     flush_dns()
 
     print(
@@ -1067,48 +999,36 @@ def enforce_browser_doh_lockdown():
 
 
 def install_system_services():
-    ensure_nss_resolve_caching()
-
-    # 1. Install client executable to /usr/local/bin/exele
     self_path = os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)
     if self_path != INSTALL_BIN_PATH and os.path.exists(self_path):
         set_immutable(INSTALL_BIN_PATH, False)
         shutil.copy2(self_path, INSTALL_BIN_PATH)
         os.chmod(INSTALL_BIN_PATH, 0o755)
 
-    # 2. Install exele-watcher binary & exele_watcher.py + systemd service
     script_dir = os.path.dirname(self_path)
-    sibling_watcher_bin = os.path.join(script_dir, "exele-watcher")
-    sibling_watcher_py = os.path.join(script_dir, "exele_watcher.py")
-    repo_watcher_py = os.path.join(LOCAL_REPO_DIR, "exele_watcher.py")
+    sibling_watcher = os.path.join(script_dir, "exele_watcher.py")
+    repo_watcher = "/home/jeremy/domainlist/exele_watcher.py"
     os.makedirs(os.path.dirname(INSTALLED_WATCHER_PATH), exist_ok=True)
 
-    if os.path.exists(sibling_watcher_bin) and os.path.abspath(sibling_watcher_bin) != INSTALLED_WATCHER_BIN:
-        set_immutable(INSTALLED_WATCHER_BIN, False)
-        shutil.copy2(sibling_watcher_bin, INSTALLED_WATCHER_BIN)
-        os.chmod(INSTALLED_WATCHER_BIN, 0o755)
-
-    copied_py = False
-    for candidate in (sibling_watcher_py, repo_watcher_py):
+    watcher_exec = None
+    for candidate in (sibling_watcher, repo_watcher):
         if os.path.exists(candidate):
             with open(candidate, "r", encoding="utf-8") as f:
                 atomic_write_protected(INSTALLED_WATCHER_PATH, f.read(), mode=0o700, keep_immutable=True)
-            copied_py = True
+            watcher_exec = f"/usr/bin/python3 {INSTALLED_WATCHER_PATH}"
             break
 
-    if not copied_py and not os.path.exists(INSTALLED_WATCHER_PATH):
+    if watcher_exec is None and not os.path.exists(INSTALLED_WATCHER_PATH):
         dl_watcher = fetch_url_text(WATCHER_URL, optional=True)
         if dl_watcher and "run_watcher_loop" in dl_watcher:
             atomic_write_protected(INSTALLED_WATCHER_PATH, dl_watcher, mode=0o700, keep_immutable=True)
+            watcher_exec = f"/usr/bin/python3 {INSTALLED_WATCHER_PATH}"
 
-    if os.path.exists(INSTALLED_WATCHER_BIN) and getattr(sys, "frozen", False):
-        watcher_exec = INSTALLED_WATCHER_BIN
-    elif os.path.exists(INSTALLED_WATCHER_PATH):
-        watcher_exec = f"/usr/bin/python3 {INSTALLED_WATCHER_PATH}"
-    elif os.path.exists(INSTALLED_WATCHER_BIN):
-        watcher_exec = INSTALLED_WATCHER_BIN
-    else:
-        watcher_exec = f"{INSTALL_BIN_PATH} --watch-daemon"
+    if watcher_exec is None:
+        if os.path.exists(INSTALLED_WATCHER_PATH):
+            watcher_exec = f"/usr/bin/python3 {INSTALLED_WATCHER_PATH}"
+        else:
+            watcher_exec = f"{INSTALL_BIN_PATH} --watch-daemon"
 
     unit_text = (
         "[Unit]\n"
@@ -1131,7 +1051,6 @@ def install_system_services():
     subprocess.run(["systemctl", "enable", "--now", "exele-watcher.service"], check=False)
     subprocess.run(["systemctl", "restart", "exele-watcher.service"], check=False)
 
-    # 3. Install weekly & @reboot auto-update cron
     cron_body = (
         "# Exele Automatic Weekly & Boot Blocklist Sync\n"
         "SHELL=/bin/sh\n"
@@ -1147,42 +1066,60 @@ def run_embedded_watcher_fallback():
     """Fallback daemon entrypoint if running from a standalone single-file PyInstaller binary."""
     if os.path.exists(INSTALLED_WATCHER_PATH):
         os.execv("/usr/bin/python3", ["/usr/bin/python3", INSTALLED_WATCHER_PATH])
-
-    set_immutable(HOSTS_PATH, False)
-    machine_host = get_machine_hostname()
-
+    cached_adult_hosts: set[str] = set()
+    cached_mtime: float = -1.0
     while True:
         seal = load_seal()
+        state = load_state()
         adult_on = True if seal.get("sealed", False) else bool(seal.get("adult_enabled", True))
+        blocked_ids = state.get("blocked_social_ids", list(ALL_SOCIAL_IDS))
+        social_hosts = build_active_social_hostnames(blocked_ids, None)
+
         if adult_on and os.path.exists(LOCKED_RAW_FILE):
-            with open(LOCKED_RAW_FILE, "r", encoding="utf-8", errors="ignore") as f:
-                doms = {clean_domain(line) for line in f}
-                doms.discard(None)
-            hosts = set()
-            for d in doms:
-                hosts.add(d)
-                hosts.add(f"www.{d}")
-            expected_sec = render_hosts_section(START_MARKER, END_MARKER, hosts)
-            cur = ""
-            if os.path.exists(HOSTS_PATH):
-                with open(HOSTS_PATH, "r", encoding="utf-8", errors="ignore") as f:
-                    cur = f.read()
-            s_i = cur.find(START_MARKER)
-            e_i = cur.find(END_MARKER)
-            actual = cur[s_i:e_i + len(END_MARKER)] if (s_i != -1 and e_i > s_i) else ""
-            if actual != expected_sec:
-                social_sec = None
-                ss_i = cur.find(SOCIAL_START_MARKER)
-                se_i = cur.find(SOCIAL_END_MARKER)
-                if ss_i != -1 and se_i > ss_i:
-                    social_sec = cur[ss_i:se_i + len(SOCIAL_END_MARKER)]
-                outside = replace_or_remove_section(cur, START_MARKER, END_MARKER, None)
-                outside = replace_or_remove_section(outside, SOCIAL_START_MARKER, SOCIAL_END_MARKER, None)
-                clean_base = sanitize_base_hosts(outside, hosts, machine_host)
-                parts = [p for p in (clean_base, expected_sec, social_sec) if p]
-                repaired = "\n\n".join(parts).rstrip() + "\n"
-                atomic_write_protected(HOSTS_PATH, repaired, mode=0o644, keep_immutable=False)
-                flush_dns()
+            try:
+                st_mtime = os.path.getmtime(LOCKED_RAW_FILE)
+            except OSError:
+                st_mtime = -1.0
+            if st_mtime != cached_mtime:
+                doms = set()
+                with open(LOCKED_RAW_FILE, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        d = clean_domain(line, enforce_whitelist=True)
+                        if d:
+                            doms.add(d)
+                hosts = set()
+                for d in doms:
+                    hosts.add(d)
+                    hosts.add(f"www.{d}")
+                cached_adult_hosts = hosts
+                cached_mtime = st_mtime
+        else:
+            cached_adult_hosts = set()
+            cached_mtime = -1.0
+
+        protected_hosts = set(social_hosts)
+        if adult_on:
+            protected_hosts.update(cached_adult_hosts)
+
+        expected_adult_sec = render_hosts_section(START_MARKER, END_MARKER, cached_adult_hosts) if adult_on else None
+        expected_social_sec = (
+            render_hosts_section(SOCIAL_START_MARKER, SOCIAL_END_MARKER, social_hosts)
+            if social_hosts
+            else None
+        )
+
+        cur = ""
+        if os.path.exists(HOSTS_PATH):
+            with open(HOSTS_PATH, "r", encoding="utf-8", errors="ignore") as f:
+                cur = f.read()
+
+        sanitized_base, outside_changed = sanitize_outside_hosts(cur, protected_hosts)
+        desired = replace_or_remove_section(sanitized_base, START_MARKER, END_MARKER, expected_adult_sec)
+        desired = replace_or_remove_section(desired, SOCIAL_START_MARKER, SOCIAL_END_MARKER, expected_social_sec)
+
+        if outside_changed or desired != cur:
+            atomic_write_protected(HOSTS_PATH, desired, mode=0o644, keep_immutable=False)
+            flush_dns()
         time.sleep(1.0)
 
 
@@ -1261,7 +1198,6 @@ def toggle_unsealed_adult_switch_interactive():
 
     cur_on = bool(seal.get("adult_enabled", True))
     new_on = not cur_on
-    # Flip the switch in entropy_seal.json FIRST so exele-watcher.service permits the change!
     seal["adult_enabled"] = new_on
     save_seal(seal)
     time.sleep(1.1)
@@ -1364,11 +1300,9 @@ def main():
         return
 
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    set_immutable(HOSTS_PATH, False)
     if not os.path.exists(SEAL_FILE):
         save_seal({"sealed": False, "adult_enabled": True, "commitment_sha256": "", "salt_hex": "", "sealed_at": 0})
 
-    # Handle explicit CLI flags
     if args.with_social:
         state = load_state()
         state["social_initialized"] = True
