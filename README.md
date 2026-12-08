@@ -1,6 +1,6 @@
 # Exele — Self-Healing Adult Content Blocker & Atomic Social Media Locker
 
-Exele comes from the greek, "to pull out", it's the word used by Jesus in Matthew 5:29. "If your right eye causes you to sin, ἔξελε (pronounced exele)"
+Exele comes from the greek, "to pluck out", it's the word used by Jesus in Matthew 5:29. "If your right eye causes you to sin, ἔξελε (pronounced exele)"
 
 Exele is an open-source domain blocklist repository and standalone desktop protection suite for **Windows 10 / 11** and **Linux**. It combines continuously scraped and DNS-verified adult blocklists with an **18-category Atomic Social Media & Video Locker**, browser DNS-over-HTTPS (DoH) policy enforcement, real-time hosts self-healing, and an optional one-way **Cryptographic Entropy Seal**.
 
