@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Exele Standalone Windows Client (v9.6 - Atomic MoveFileEx, Zero-Alloc Watcher, Split Whitelists & Reversible DoH)
+    Exele Standalone Windows Client (v9.7 - Atomic MoveFileEx, Zero-Alloc Watcher, Split Whitelists & Reversible DoH)
     Compatible with Windows 10 (1809-22H2) & Windows 11 (22H2-25H2+) on Windows PowerShell 5.1 & PowerShell 7+
     Repository: https://github.com/CanadianLoyalist/updated-and-scraped-adult-domain-list
 #>
@@ -161,7 +161,7 @@ if ($interactivePauseFlag -and (-not `$global:ExeleCleanInteractiveExit) -and [E
 }
 
 # --- Constants & Protected Paths ---
-$ExeleVersion          = "9.6"
+$ExeleVersion          = "9.7"
 $GitHubRawBase         = "https://raw.githubusercontent.com/CanadianLoyalist/updated-and-scraped-adult-domain-list/main"
 $RawDomainsUrl         = "$GitHubRawBase/raw_domains.txt"
 $SocialDomainsUrl      = "$GitHubRawBase/social_media_domains.txt"
@@ -944,7 +944,7 @@ function ConvertTo-SortedStringArray($Collection) {
     if ($Collection -is [System.Collections.Generic.ICollection[string]]) {
         $count = $Collection.Count
         if ($count -le 0) { return ,([string[]]@()) }
-        $arr = New-Object string[] $count
+        $arr = [string[]]::new($count)
         $Collection.CopyTo($arr, 0)
         [System.Array]::Sort($arr, $ordComparer)
         return ,$arr
@@ -1040,6 +1040,21 @@ function Read-JsonObjectStrict([string]$Path) {
         }
     }
     throw "Failed reading valid JSON from existing file '$Path': $lastErr"
+}
+
+function Unwrap-JsonArrayField($RawValue) {
+    if ($null -eq $RawValue) {
+        return @{ Items = @(); WasWrapped = $false }
+    }
+    # Windows PowerShell 5.1 serializes New-Object-wrapped arrays as { "value": ..., "Count": N }.
+    if ((-not ($RawValue -is [System.Array])) -and ($null -ne $RawValue.PSObject.Properties['value'])) {
+        $inner = $RawValue.value
+        if ($null -eq $inner) {
+            return @{ Items = @(); WasWrapped = $true }
+        }
+        return @{ Items = @($inner); WasWrapped = $true }
+    }
+    return @{ Items = @($RawValue); WasWrapped = $false }
 }
 
 function Write-ProtectedTextFile([string]$Path, [string]$Text, [bool]$ReadOnly = $false) {
@@ -1382,15 +1397,19 @@ function Load-AdultState {
         }
         if ($null -ne $json.doh_managed_values) {
             $mvList = New-Object System.Collections.Generic.List[string]
-            foreach ($v in @($json.doh_managed_values)) {
-                if (-not [string]::IsNullOrWhiteSpace([string]$v)) { [void]$mvList.Add([string]$v) }
+            $mvUnwrapped = Unwrap-JsonArrayField -RawValue $json.doh_managed_values
+            foreach ($v in $mvUnwrapped.Items) {
+                $vs = [string]$v
+                if (-not [string]::IsNullOrWhiteSpace($vs)) { [void]$mvList.Add($vs) }
             }
             $state.DohManagedValues = $mvList.ToArray()
         }
         if ($null -ne $json.doh_created_keys) {
             $ckList = New-Object System.Collections.Generic.List[string]
-            foreach ($k in @($json.doh_created_keys)) {
-                if (-not [string]::IsNullOrWhiteSpace([string]$k)) { [void]$ckList.Add([string]$k) }
+            $ckUnwrapped = Unwrap-JsonArrayField -RawValue $json.doh_created_keys
+            foreach ($k in $ckUnwrapped.Items) {
+                $ks = [string]$k
+                if (-not [string]::IsNullOrWhiteSpace($ks)) { [void]$ckList.Add($ks) }
             }
             $state.DohCreatedKeys = $ckList.ToArray()
         }
@@ -1423,7 +1442,7 @@ function Save-AdultState([bool]$AdultEnabled, [string]$RawSha256 = "", [string[]
         doh_managed_values = @($DohManagedValues)
         doh_created_keys   = @($DohCreatedKeys)
         updated_at_utc     = ([DateTime]::UtcNow.ToString("o"))
-    } | ConvertTo-Json
+    } | ConvertTo-Json -Depth 4
     Write-ProtectedTextFile -Path $StateFile -Text $payload -ReadOnly $false
 }
 
@@ -1526,13 +1545,14 @@ function Load-SocialConfig {
     }
     $cfg = Read-JsonObjectStrict -Path $SocialConfigFile
     $seen = [System.Collections.Generic.HashSet[int]]::new()
-    if ($null -ne $cfg.allowed_nums) {
-        foreach ($n in @($cfg.allowed_nums)) {
-            $ni = [int]$n
-            if ($ni -ge 1 -and $ni -le 18) { [void]$seen.Add($ni) }
+    $unwrapped = Unwrap-JsonArrayField -RawValue $cfg.allowed_nums
+    foreach ($item in $unwrapped.Items) {
+        $parsedInt = 0
+        if ([int]::TryParse([string]$item, [ref]$parsedInt) -and $parsedInt -ge 1 -and $parsedInt -le 18) {
+            [void]$seen.Add($parsedInt)
         }
     }
-    $arr = New-Object int[] $seen.Count
+    $arr = [int[]]::new($seen.Count)
     if ($seen.Count -gt 0) {
         $seen.CopyTo($arr, 0)
         [System.Array]::Sort($arr)
@@ -1542,6 +1562,11 @@ function Load-SocialConfig {
     if ($en -and (-not (Test-HasSocialPassword))) {
         $en = $false
         $arr = [int[]]@(1..18)
+    }
+    if ($unwrapped.WasWrapped) {
+        try {
+            Save-SocialConfig -Enabled $en -AllowedNums $arr
+        } catch {}
     }
     return @{ Enabled = $en; AllowedNums = $arr }
 }
@@ -1561,7 +1586,7 @@ function Save-SocialConfig([bool]$Enabled, [int[]]$AllowedNums = @()) {
         $Enabled = $false
         $cleanAllowed = [int[]]@(1..18)
     } else {
-        $cleanAllowed = New-Object int[] $seen.Count
+        $cleanAllowed = [int[]]::new($seen.Count)
         if ($seen.Count -gt 0) {
             $seen.CopyTo($cleanAllowed, 0)
             [System.Array]::Sort($cleanAllowed)
@@ -1569,8 +1594,8 @@ function Save-SocialConfig([bool]$Enabled, [int[]]$AllowedNums = @()) {
     }
     $obj = [ordered]@{
         enabled      = $Enabled
-        allowed_nums = $cleanAllowed
-    } | ConvertTo-Json
+        allowed_nums = @($cleanAllowed)
+    } | ConvertTo-Json -Depth 4
     Write-ProtectedTextFile -Path $SocialConfigFile -Text $obj -ReadOnly $false
 }
 
@@ -1588,7 +1613,7 @@ function Parse-SocialCategoryInput([string]$RawText) {
             }
         }
     }
-    $arr = New-Object int[] $seen.Count
+    $arr = [int[]]::new($seen.Count)
     if ($seen.Count -gt 0) {
         $seen.CopyTo($arr, 0)
         [System.Array]::Sort($arr)
@@ -1635,7 +1660,7 @@ function Show-AtomicSocialMenu([hashtable]$CurrentCfg) {
             if ($allowedSet.Count -ge 18) {
                 return @{ Cancelled = $false; Enabled = $false; AllowedNums = [int[]]@(1..18) }
             }
-            $arr = New-Object int[] $allowedSet.Count
+            $arr = [int[]]::new($allowedSet.Count)
             if ($allowedSet.Count -gt 0) {
                 $allowedSet.CopyTo($arr, 0)
                 [System.Array]::Sort($arr)

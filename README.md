@@ -19,7 +19,7 @@ Exele is an open-source domain blocklist repository and standalone desktop prote
 
 ---
 
-## Windows 10 / 11 Setup (`exele.ps1` v9.6)
+## Windows 10 / 11 Setup (`exele.ps1` v9.7)
 
 ### Option A — 1-Step Launch (Recommended for Most Users)
 
